@@ -1169,6 +1169,22 @@
     const realStats = getIdolRealStats(idol);
     const slotAttrs = idolAttrOrder(realStats);
     const daSlot = slotAttrs.indexOf(2);
+    const rawExamLocks = Array.isArray(options.examAttrLocks) ? options.examAttrLocks : null;
+    const examSlotLocks = [0, 1, 2].map((i) => {
+      const attr = rawExamLocks ? Number(rawExamLocks[i]) : 0;
+      return attr === 1 || attr === 2 || attr === 3 ? slotAttrs.indexOf(attr) : -1;
+    });
+    const allowedExamIndices = [];
+    for (let ei = 0; ei < EXAM_ALLOC_CANDIDATES.length; ei += 1) {
+      const t = EXAM_ALLOC_CANDIDATES[ei].targets;
+      if (
+        (examSlotLocks[0] === -1 || t[0] === examSlotLocks[0]) &&
+        (examSlotLocks[1] === -1 || t[1] === examSlotLocks[1]) &&
+        (examSlotLocks[2] === -1 || t[2] === examSlotLocks[2])
+      ) {
+        allowedExamIndices.push(ei);
+      }
+    }
 
     const bizCache = new Map();
     const spGainCache = new Map();
@@ -1365,7 +1381,8 @@
                 const bSp1 = base1 + sv1;
                 const bSp2 = base2 + sv2;
 
-                for (let ei = 0; ei < EXAM_ALLOC_CANDIDATES.length; ei += 1) {
+                for (let ai = 0; ai < allowedExamIndices.length; ai += 1) {
+                  const ei = allowedExamIndices[ai];
                   const ev0 = exArr0[ei];
                   const ev1 = exArr1[ei];
                   const ev2 = exArr2[ei];

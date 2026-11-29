@@ -1408,4 +1408,47 @@ body {
   box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
 }
 
+.hp-choice-group {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+.hp-choice-btn {
+  height: 32px;
+  padding: 0 4px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(15, 23, 42, 0.85);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.14s ease;
+}
+.hp-choice-btn:hover {
+  border-color: rgba(148, 163, 184, 0.55);
+  color: #ffffff;
+}
+.hp-choice-btn.is-active.attr-auto {
+  border-color: rgba(56, 189, 248, 0.85);
+  background: rgba(14, 116, 144, 0.42);
+  color: #e0f2fe;
+}
+.hp-choice-btn.is-active.attr-vo {
+  border-color: rgba(248, 113, 113, 0.9);
+  background: rgba(239, 68, 68, 0.28);
+  color: #fecaca;
+}
+.hp-choice-btn.is-active.attr-da {
+  border-color: rgba(96, 165, 250, 0.9);
+  background: rgba(59, 130, 246, 0.28);
+  color: #bfdbfe;
+}
+.hp-choice-btn.is-active.attr-vi {
+  border-color: rgba(250, 204, 21, 0.9);
+  background: rgba(234, 179, 8, 0.26);
+  color: #fef08a;
+}
+
 .hidden { display: none !important; }

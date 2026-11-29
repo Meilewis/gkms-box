@@ -953,7 +953,9 @@
                   const unit = spec.unit || '';
                   const defLabel = spec.locked
                     ? `固定 ${spec.defaultVal}${unit}`
-                    : `默认 ${spec.defaultVal}${unit}`;
+                    : spec.control === 'select' && Array.isArray(spec.options)
+                      ? `默认 ${(spec.options.find((o) => o.value === spec.defaultVal) || {}).shortLabel || spec.defaultVal}`
+                      : `默认 ${spec.defaultVal}${unit}`;
                   if (spec.locked) {
                     return `
                       <div class="hp-item is-locked" data-hp-item="${escapeHtml(spec.key)}">
@@ -962,6 +964,30 @@
                           <span class="hp-lock-badge">🔒 固定</span>
                         </div>
                         <div class="hp-locked-val">${spec.defaultVal}${escapeHtml(unit)} <small>(不可修改)</small></div>
+                      </div>
+                    `;
+                  }
+                  if (spec.control === 'select' && Array.isArray(spec.options)) {
+                    return `
+                      <div class="hp-item hp-item-choice ${isMod ? 'is-modified' : ''}" data-hp-item="${escapeHtml(spec.key)}">
+                        <div class="hp-item-top">
+                          <span class="hp-item-label">${escapeHtml(spec.label)}</span>
+                          <span class="hp-item-def">${escapeHtml(defLabel)}</span>
+                        </div>
+                        <div class="hp-choice-group" data-hp-choice-group="${escapeHtml(spec.key)}">
+                          ${spec.options
+                            .map(
+                              (opt) => `
+                            <button
+                              type="button"
+                              class="hp-choice-btn attr-${escapeHtml(opt.attrClass || 'auto')} ${curVal === opt.value ? 'is-active' : ''}"
+                              data-hp-choice-key="${escapeHtml(spec.key)}"
+                              data-hp-choice-val="${opt.value}"
+                            >${escapeHtml(opt.label)}</button>
+                          `
+                            )
+                            .join('')}
+                        </div>
                       </div>
                     `;
                   }
@@ -1014,8 +1040,22 @@
         if (itemEl) {
           itemEl.classList.toggle('is-modified', norm.value !== spec.defaultVal);
         }
+        const choiceGroupEl = grid.querySelector(`[data-hp-choice-group="${key}"]`);
+        if (choiceGroupEl) {
+          choiceGroupEl.querySelectorAll('[data-hp-choice-val]').forEach((btn) => {
+            btn.classList.toggle('is-active', Number(btn.getAttribute('data-hp-choice-val')) === norm.value);
+          });
+        }
         updateHifParamsPanelUi();
       };
+
+      grid.querySelectorAll('[data-hp-choice-val]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = btn.getAttribute('data-hp-choice-key');
+          const val = Number(btn.getAttribute('data-hp-choice-val'));
+          applyParamChange(key, val, true);
+        });
+      });
 
       grid.querySelectorAll('[data-hp-step]').forEach((btn) => {
         btn.addEventListener('click', () => {

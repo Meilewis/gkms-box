@@ -1653,4 +1653,26 @@ test('绑定防刷限制与 buildHifDeckHtml 三属全蓝布局渲染验证', as
   assert.ok(html.includes('全蓝 8 次'), 'SP 摘要应展示全蓝 8 次');
   assert.equal(html.includes('自由日策略'), false, '拼图不应再显示自由日策略栏');
   assert.ok(html.includes('主练属性≥2SP'), '自定义参数摘要置前应保留主练属性≥2SP不被截断');
+
+  // 3. 锁定三次选拔控分颜色 (一测=红 · 二测=蓝 · 三测=黄) 在拼图 HTML 中的展示验证
+  const HifParamsCodec2 = require(path.join(ROOT, 'koishi-plugin', 'hif-params-codec.js'));
+  const examLockCode = HifParamsCodec2.encodeHifParams({
+    ...HifParamsCodec2.getDefaultParams(),
+    ex1: 1,
+    ex2: 2,
+    ex3: 3,
+  });
+  const decExam = HifParamsCodec2.decodeHifParams(examLockCode);
+  assert.equal(decExam.ok, true);
+  const solvedExam = HifPlanner.solveBestHifDeck(cidolByKey['hrnm-3-017'], null, engine, supportByKey, decExam.solveOptions);
+  assert.equal(solvedExam.ok, true);
+  const htmlExam = Renderer.buildHifDeckHtml({
+    ownerLabel: '控分锁定测试',
+    idol: cidolByKey['hrnm-3-017'],
+    characters,
+    result: solvedExam.result,
+    dataDir: pluginDataDir,
+  });
+  assert.ok(htmlExam.includes('一测→红 · 二测→蓝 · 三测→黄'), '3 次选拔控分栏必须按锁定输出 红/蓝/黄');
+  assert.ok(htmlExam.includes('一测=红 · 二测=蓝 · 三测=黄'), '页脚摘要必须展示选拔颜色锁定参数');
 });

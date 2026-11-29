@@ -787,3 +787,51 @@ test('秦谷美铃 VEIL (蓝在三属) 支持打三属蓝 SP 与小饮料联动�
   assert.equal(logicFn({ B40: 31, B25: 8 }, false), 50);
   assert.equal(logicFn({ B40: 20, B25: 0 }, false), 50);
 });
+
+test('ex1 / ex2 / ex3 三次选拔指定控分颜色编解码与求解锁定精确生效', () => {
+  const engine = HifPlanner.loadHifEngine(PLUGIN_DIR);
+  const HifParamsCodec = require(path.join(PLUGIN_DIR, 'hif-params-codec.js'));
+  const defaults = HifParamsCodec.getDefaultParams();
+  assert.equal(defaults.ex1, 0);
+  assert.equal(defaults.ex2, 0);
+  assert.equal(defaults.ex3, 0);
+
+  // 1. 编解码往返与摘要文本校验
+  const code = HifParamsCodec.encodeHifParams({ ...defaults, ex1: 1, ex2: 2, ex3: 3 });
+  assert.ok(code.startsWith('hp1_'));
+  const dec = HifParamsCodec.decodeHifParams(code);
+  assert.equal(dec.ok, true);
+  assert.equal(dec.summaryText, '一测=红 · 二测=蓝 · 三测=黄');
+  assert.deepEqual(dec.solveOptions.examAttrLocks, [1, 2, 3]);
+
+  // 2. 非法取值拒收
+  for (const bad of ['ex1=4', 'ex2=-1', 'ex3=1.5']) {
+    const badCode = `hp1_${Buffer.from(bad, 'utf8').toString('base64url')}`;
+    assert.equal(HifParamsCodec.decodeHifParams(badCode).ok, false, `${bad} 应被拒收`);
+  }
+
+  // 3. 分别对不同属性排序的 P 卡（莉波 黄/蓝/红、美铃 红/黄/蓝）强制锁定全部 3 次选拔颜色
+  for (const idolKey of ['hrnm-3-017', 'hmsz-3-016']) {
+    const rLocked = HifPlanner.solveBestHifDeck(
+      cidolByKey[idolKey],
+      null,
+      engine,
+      supportByKey,
+      dec.solveOptions
+    );
+    assert.equal(rLocked.ok, true);
+    const chosenAttrs = rLocked.result.examTargets.map((slotIdx) => rLocked.result.slotAttrs[slotIdx]);
+    assert.deepEqual(chosenAttrs, [1, 2, 3], `${idolKey} 三次选拔控分颜色必须严格锁定为 红(1)/蓝(2)/黄(3)`);
+    assert.ok(rLocked.result.customSummary.includes('一测=红 · 二测=蓝 · 三测=黄'));
+  }
+
+  // 4. 仅锁定一测为红(1)，二测/三测保持自动(0)时，一测必为红且总评不超过无锁定基线
+  const partDec = HifParamsCodec.decodeHifParams(HifParamsCodec.encodeHifParams({ ...defaults, ex1: 1 }));
+  assert.equal(partDec.ok, true);
+  assert.deepEqual(partDec.solveOptions.examAttrLocks, [1, 0, 0]);
+  const rAuto = HifPlanner.solveBestHifDeck(cidolByKey['hrnm-3-017'], null, engine, supportByKey);
+  const rPart = HifPlanner.solveBestHifDeck(cidolByKey['hrnm-3-017'], null, engine, supportByKey, partDec.solveOptions);
+  assert.equal(rPart.ok, true);
+  assert.equal(rPart.result.slotAttrs[rPart.result.examTargets[0]], 1, '只锁一测时一测必须为红(1)');
+  assert.ok(rPart.result.rating.finalRating <= rAuto.result.rating.finalRating);
+});

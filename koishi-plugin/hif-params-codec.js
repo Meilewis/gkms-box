@@ -14,6 +14,13 @@
   const CODE_FORMAT_RE = /^hp1_[A-Za-z0-9_-]{2,380}$/;
   const ENTRY_KV_RE = /^([A-Za-z][A-Za-z0-9]*)=(-?\d+(?:\.\d+)?)$/;
 
+  const EXAM_COLOR_OPTIONS = [
+    { value: 0, label: '自动', shortLabel: '自动', attrClass: 'auto' },
+    { value: 1, label: '红 (Vo)', shortLabel: '红', attrClass: 'vo' },
+    { value: 2, label: '蓝 (Da)', shortLabel: '蓝', attrClass: 'da' },
+    { value: 3, label: '黄 (Vi)', shortLabel: '黄', attrClass: 'vi' },
+  ];
+
   const PARAM_GROUPS = [
     {
       id: 'memory',
@@ -26,6 +33,16 @@
         { key: 'mf1', label: '一属回忆固值', shortLabel: '一属回忆固值', defaultVal: 0, min: 0, max: 1000, step: 10, type: 'int', unit: '' },
         { key: 'mf2', label: '二属回忆固值', shortLabel: '二属回忆固值', defaultVal: 0, min: 0, max: 1000, step: 10, type: 'int', unit: '' },
         { key: 'mf3', label: '三属回忆固值', shortLabel: '三属回忆固值', defaultVal: 80, min: 0, max: 1000, step: 10, type: 'int', unit: '' },
+      ],
+    },
+    {
+      id: 'examColors',
+      title: '三次选拔控分颜色',
+      desc: '默认「自动」由算法自由寻找最优控分颜色；若实战固定控某颜色，可分别指定一测 / 二测 / 三测的控分颜色（红 Vo / 蓝 Da / 黄 Vi）。',
+      items: [
+        { key: 'ex1', label: '一测控分颜色', shortLabel: '一测', defaultVal: 0, min: 0, max: 3, step: 1, type: 'int', control: 'select', options: EXAM_COLOR_OPTIONS },
+        { key: 'ex2', label: '二测控分颜色', shortLabel: '二测', defaultVal: 0, min: 0, max: 3, step: 1, type: 'int', control: 'select', options: EXAM_COLOR_OPTIONS },
+        { key: 'ex3', label: '三测控分颜色', shortLabel: '三测', defaultVal: 0, min: 0, max: 3, step: 1, type: 'int', control: 'select', options: EXAM_COLOR_OPTIONS },
       ],
     },
     {
@@ -197,8 +214,13 @@
     for (const k of ALL_KEYS) {
       if (!hasOwn(overrides, k)) continue;
       const spec = PARAM_SPECS[k];
-      const unit = spec.unit || '';
-      parts.push(`${spec.shortLabel}=${overrides[k]}${unit}`);
+      if (Array.isArray(spec.options)) {
+        const opt = spec.options.find((o) => o.value === overrides[k]);
+        parts.push(`${spec.shortLabel}=${opt ? opt.shortLabel : overrides[k]}`);
+      } else {
+        const unit = spec.unit || '';
+        parts.push(`${spec.shortLabel}=${overrides[k]}${unit}`);
+      }
     }
     return parts.join(' · ');
   }
@@ -211,13 +233,17 @@
         actionOverrides[spec.actionKey] = fullParams[k];
       }
     }
-    return {
+    const opts = {
       memPct: [fullParams.mp1, fullParams.mp2, fullParams.mp3],
       memFlat: [fullParams.mf1, fullParams.mf2, fullParams.mf3],
       baseDrinks: fullParams.B40,
       actionOverrides,
       customSummary: formatParamsSummary(overrides),
     };
+    if (fullParams.ex1 || fullParams.ex2 || fullParams.ex3) {
+      opts.examAttrLocks = [fullParams.ex1, fullParams.ex2, fullParams.ex3];
+    }
+    return opts;
   }
 
   function decodeHifParams(code) {
