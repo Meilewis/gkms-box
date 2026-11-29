@@ -676,6 +676,7 @@ class FormulaExpander {
   constructor(wb, itemOn = null) {
     this.wb = wb;
     this.itemOn = itemOn;
+    this._visiting = new Set();
   }
 
   expandCell(sheet, col, row, lb, lbCellTarget, curRowNum = 2) {
@@ -698,9 +699,18 @@ class FormulaExpander {
 
     const [val, formula] = this.wb.get(sheet, col, row);
     if (formula) {
-      const tokens = tokenizeFormula(formula);
-      const ast = new ASTParser(tokens).parse();
-      return this.evalAst(ast, sheet, lb, lbCellTarget, curRowNum);
+      const cellKey = `${sheet}!${col}${row}:${lb}`;
+      if (this._visiting.has(cellKey)) {
+        throw new Error(`表格公式存在循环引用: ${sheet}!${col}${row}`);
+      }
+      this._visiting.add(cellKey);
+      try {
+        const tokens = tokenizeFormula(formula);
+        const ast = new ASTParser(tokens).parse();
+        return this.evalAst(ast, sheet, lb, lbCellTarget, curRowNum);
+      } finally {
+        this._visiting.delete(cellKey);
+      }
     }
     if (val === null || val === undefined) {
       return Val.fromConst(0);
@@ -899,29 +909,30 @@ function evalRouteDefaults(wb) {
   const spVals1 = [60, 80, 80, 100, 100, 120, 120, 140];
   const spVals2 = [20, 50, 20, 60, 20, 70, 20, 80];
 
-  const calcB11Or12 = (pct, slotId) => {
+  const secSlot = [0, 2, 1, 2]; // 1->2, 2->1, 3->2
+  const calcSlotTotal = (pct, slotId) => {
     let s =
       200 +
       Math.floor((80 * pct) / 100) +
       Math.floor((200 * pct) / 100) +
       Math.floor((220 * pct) / 100);
     for (let i = 0; i < spSeq.length; i += 1) {
-      s += spSeq[i] === slotId ? spVals1[i] : spVals2[i];
+      const picked = Number(spSeq[i]);
+      if (picked === slotId) s += spVals1[i];
+      else if (secSlot[picked] === slotId) s += spVals2[i];
     }
     return s;
   };
 
-  d.B11 = calcB11Or12(d11, 1);
-  d.B12 = calcB11Or12(d12, 2);
-  d.B13 =
-    200 +
-    Math.floor((80 * d13) / 100) +
-    Math.floor((200 * d13) / 100) +
-    Math.floor((220 * d13) / 100);
+  d.B11 = calcSlotTotal(d11, 1);
+  d.B12 = calcSlotTotal(d12, 2);
+  d.B13 = calcSlotTotal(d13, 3);
   d.B14 = spSeq.filter((x) => x === 1).length;
   d.B15 = d.B14;
   d.B17 = spSeq.filter((x) => x === 2).length;
   d.B18 = d.B17;
+  d.B20 = spSeq.filter((x) => x === 3).length;
+  d.B21 = d.B20;
 
   for (let r = 11; r <= 50; r += 1) {
     if (!(fKey(r) in d)) {

@@ -520,24 +520,17 @@ test('solveBestHifDeck 支持 primaryMinSp (1/2/3)、4/4 平分规则与借卡�
 
   const checkPrimarySpRule = (res, minSp) => {
     assert.equal(res.cards.length, 6, '配队必须严格等于 6 张支援卡');
-    let sp1Count = 0;
-    let sp2Count = 0;
+    const spCounts = [0, 0, 0];
     for (const s of res.spSeq) {
-      if (s === 1) sp1Count += 1;
-      else if (s === 2) sp2Count += 1;
+      if (s >= 1 && s <= 3) spCounts[s - 1] += 1;
     }
-    const slot1Sp = res.cards.filter((c) => c.slot === 1 && c.isSp).length;
-    const slot2Sp = res.cards.filter((c) => c.slot === 2 && c.isSp).length;
-    if (sp1Count > sp2Count) {
-      assert.ok(slot1Sp >= minSp, `一属为主训练(${sp1Count}/${sp2Count})，预期 slot1 SP >= ${minSp}，实际 ${slot1Sp}`);
-    } else if (sp2Count > sp1Count) {
-      assert.ok(slot2Sp >= minSp, `二属为主训练(${sp1Count}/${sp2Count})，预期 slot2 SP >= ${minSp}，实际 ${slot2Sp}`);
-    } else {
-      assert.ok(
-        Math.max(slot1Sp, slot2Sp) >= minSp,
-        `4/4 平分时一属或二属任一须 >= ${minSp} SP，实际 slot1=${slot1Sp}, slot2=${slot2Sp}`
-      );
-    }
+    const maxSp = Math.max(...spCounts);
+    const slotSps = [1, 2, 3].map((slot) => res.cards.filter((c) => c.slot === slot && c.isSp).length);
+    const okSlots = [0, 1, 2].filter((idx) => spCounts[idx] === maxSp && slotSps[idx] >= minSp);
+    assert.ok(
+      okSlots.length >= 1,
+      `主训练属性(SP次数=${spCounts.join('/')})任一最高属性须 >= ${minSp} SP，实际各槽SP=${slotSps.join('/')}`
+    );
   };
 
   // 1. 全 4 破 (hrnm-3-017) 下 0/1/2/3sp 总评单调不增且全部满足主练属性 SP 下限
@@ -746,4 +739,51 @@ test('solveBestHifDeck 支持 primaryMinSp (1/2/3)、4/4 平分规则与借卡�
   );
   assert.equal(rBorrowNoSpBias.ok, false, '借卡不应优先刻意去借排在综合分前列的低分 SP 卡');
   assert.match(rBorrowNoSpBias.error, /主练属性至少 1 张 SP 卡/);
+});
+
+test('秦谷美铃 VEIL (蓝在三属) 支持打三属蓝 SP 与小饮料联动，且表达式支持 and/or/not/True/False', () => {
+  const engine = HifPlanner.loadHifEngine(PLUGIN_DIR);
+  const HifParamsCodec = require(path.join(PLUGIN_DIR, 'hif-params-codec.js'));
+
+  const veilCode =
+    'hp1_QjI1PTAsQjI3PTAsQjM1PTUsQjM3PTIsQjM5PTIwLEI0MD0zMSxCNDI9MCxCNDM9MCxCNDU9MCxCNTA9MyxtZjI9ODAsbWYzPTAsbXAxPTE0LG1wMj0wLG1wMz0xMi42';
+  const dec = HifParamsCodec.decodeHifParams(veilCode);
+  assert.equal(dec.ok, true);
+
+  const t0 = Date.now();
+  const rVeil = HifPlanner.solveBestHifDeck(cidolByKey['hmsz-3-016'], null, engine, supportByKey, dec.solveOptions);
+  const dt = Date.now() - t0;
+  assert.equal(rVeil.ok, true, `VEIL 求解失败: ${rVeil.error}`);
+  assert.ok(dt < 2500, `VEIL 求解耗时过高: ${dt}ms`);
+  assert.equal(rVeil.result.cards.length, 6);
+  assert.equal(rVeil.result.rating.finalRating, 35422);
+  assert.equal(rVeil.result.ratio, '1 / 1 / 4');
+  assert.deepEqual(rVeil.result.spSeq, [3, 3, 3, 3, 3, 3, 3, 3]);
+  assert.equal(rVeil.result.miniDrinkActive, true);
+  assert.equal(rVeil.result.miniDrinks, 16);
+  const keys = rVeil.result.cards.map((c) => c.supportKey);
+  assert.ok(keys.includes('2-0007'), 'VEIL 最优应携小饮料 2-0007');
+  assert.ok(keys.includes('3-0062'), 'VEIL 最优应携台灯 3-0062');
+  assert.ok(keys.includes('3-0069'), 'VEIL 最优应携马自立 3-0069');
+
+  // 叠加 primaryMinSp: 2 / 3，主训练属性均落在 slot 3（蓝），且 customSummary 优先将 主练属性≥XSP 放在最前面防截断
+  for (const minSp of [2, 3]) {
+    const rSp = HifPlanner.solveBestHifDeck(cidolByKey['hmsz-3-016'], null, engine, supportByKey, {
+      ...dec.solveOptions,
+      primaryMinSp: minSp,
+    });
+    assert.equal(rSp.ok, true);
+    assert.equal(rSp.result.cards.length, 6);
+    const slot3Sp = rSp.result.cards.filter((c) => c.slot === 3 && c.isSp).length;
+    assert.ok(slot3Sp >= minSp, `三属为主训练时 slot3 SP 须 >= ${minSp}，实际 ${slot3Sp}`);
+    assert.ok(rSp.result.customSummary.startsWith(`主练属性≥${minSp}SP`), 'SP 约束标签必须置前避免长参数被截断');
+  }
+
+  // 验证表达式编译器支持 Python 风格 and / or / not / True / False
+  const logicFn = HifPlanner.compileCardExpr(
+    "(100 if ((R['B40'] >= 30 and not (R['B25'] > 5)) or False) else (50 if True else 0))"
+  );
+  assert.equal(logicFn({ B40: 31, B25: 0 }, false), 100);
+  assert.equal(logicFn({ B40: 31, B25: 8 }, false), 50);
+  assert.equal(logicFn({ B40: 20, B25: 0 }, false), 50);
 });

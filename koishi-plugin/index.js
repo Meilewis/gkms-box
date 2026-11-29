@@ -21,6 +21,8 @@ const SKIP_TEXT_TAGS = new Set(['at', 'quote', 'forward']);
 const MAX_RENDER_PENDING = 4;
 const COOLDOWN_SWEEP_INTERVAL_MS = 10 * 60 * 1000;
 const MAX_SHORT_RECORD_CHARS = 262144;
+const MAX_BIND_TOKENS = 2;
+const MAX_BIND_TOKEN_LENGTH = 65536;
 const BIND_TOKEN_RE = /^(?:g\d{8}|[A-Za-z0-9+/]{6,}={0,2})$/i;
 
 const CHAR_ALIASES = {
@@ -1101,6 +1103,16 @@ function apply(ctx, config) {
         );
       }
 
+      const uniqueTokens = Array.from(new Set(tokens));
+      if (uniqueTokens.length > MAX_BIND_TOKENS || tokens.length > 4) {
+        return textReply(
+          '单次绑定最多同时传入 2 段代码（例如 1 段短码，或 1 段支援卡代码 + 1 段 P 卡代码），请精简后重试。'
+        );
+      }
+      if (uniqueTokens.some((tk) => tk.length > MAX_BIND_TOKEN_LENGTH)) {
+        return textReply('绑定代码长度超出允许上限，请重新从网页或导出器复制。');
+      }
+
       const existingRows = await ctx.database.get('gkms_box_binding', { userKey });
       const prev = existingRows[0] || {
         userKey,
@@ -1119,7 +1131,7 @@ function apply(ctx, config) {
       let convertedFromLevel = false;
       const updatedParts = [];
 
-      for (const tk of tokens) {
+      for (const tk of uniqueTokens) {
         const detected = Codec.detectCodePayload(tk, catalog.supportByKey, catalog.cidolByKey);
         if (detected.kind === 'short') {
           const apiBase = (config.apiBaseUrl || config.webUrl || '').trim();
@@ -1312,8 +1324,10 @@ function apply(ctx, config) {
         return textReply('当前查box排队较多，请稍后再试。');
       }
 
+      let cooldownTs = 0;
       if (!isBypass && cdMs > 0) {
-        renderCooldowns.set(userKey, Date.now());
+        cooldownTs = Date.now();
+        renderCooldowns.set(userKey, cooldownTs);
       }
 
       const summary = Codec.summarizeBox({
@@ -1345,7 +1359,9 @@ function apply(ctx, config) {
         const tooLong = Boolean(err && err.message === '拼图过长');
         if (!tooLong) {
           // 临时性渲染失败不扣冷却；「拼图过长」属于确定性结果，保留冷却防止反复触发渲染
-          renderCooldowns.delete(userKey);
+          if (cooldownTs && renderCooldowns.get(userKey) === cooldownTs) {
+            renderCooldowns.delete(userKey);
+          }
           logger.error('BOX 拼图渲染失败：%s', err && err.stack ? err.stack : err);
         } else {
           logger.warn('[%s] 拼图过长，改为文字统计', userKey);
@@ -1458,9 +1474,17 @@ function apply(ctx, config) {
         return textReply('当前生成排队较多，请稍后再试。');
       }
 
+      let cooldownTs = 0;
       if (!isBypass && cdMs > 0) {
-        renderCooldowns.set(userKey, Date.now());
+        cooldownTs = Date.now();
+        renderCooldowns.set(userKey, cooldownTs);
       }
+
+      const clearOwnedCooldown = () => {
+        if (cooldownTs && renderCooldowns.get(userKey) === cooldownTs) {
+          renderCooldowns.delete(userKey);
+        }
+      };
 
       const boxLbs = buildFullSupportBoxLbs(catalog.support, decSup.map);
       const baseSolveOptions = extractedParams.hasParams ? extractedParams.decoded.solveOptions : {};
@@ -1472,12 +1496,12 @@ function apply(ctx, config) {
       try {
         solved = HifPlanner.solveBestHifDeck(resolved.idol, boxLbs, hifEngine, catalog.supportByKey, solveOptions);
       } catch (err) {
-        renderCooldowns.delete(userKey);
+        clearOwnedCooldown();
         logger.error('HIF 配卡求解失败：%s', err && err.stack ? err.stack : err);
         return textReply('HIF 配卡计算暂时失败，请稍后重试。');
       }
       if (!solved.ok) {
-        renderCooldowns.delete(userKey);
+        clearOwnedCooldown();
         return textReply(solved.error);
       }
 
@@ -1494,13 +1518,13 @@ function apply(ctx, config) {
           },
         });
       } catch (err) {
-        renderCooldowns.delete(userKey);
+        clearOwnedCooldown();
         logger.error('HIF 配卡拼图渲染失败：%s', err && err.stack ? err.stack : err);
         return textReply('HIF 配卡拼图生成暂时失败，请稍后重试。');
       }
 
       if (!rendered || !rendered.buffer || rendered.oversized) {
-        renderCooldowns.delete(userKey);
+        clearOwnedCooldown();
         return textReply('HIF 配卡拼图体积过大，请稍后重试。');
       }
 

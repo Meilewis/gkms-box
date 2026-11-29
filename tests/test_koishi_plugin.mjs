@@ -1588,3 +1588,69 @@ test('extractHifSpOption 与 hif配卡 1sp/2sp/3sp 指令端到端集成测试',
   const poorRetryRes = await ctx.dispatch(createSession('hif配卡 姬崎莉波 ガラクタロード', { userId: 'sp-poor' }));
   assert.equal(poorRetryRes.ret.type, 'image');
 });
+
+test('绑定防刷限制与 buildHifDeckHtml 三属全蓝布局渲染验证', async () => {
+  // 1. 绑定指令超多 token / 重复刷屏 / 超长 token 必须被拦截且不触发任何短码 fetch
+  const db = createMockDb();
+  const ctx = createMockCtx(db);
+
+  let fetchCalls = 0;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    fetchCalls += 1;
+    throw new Error('不应触发 fetch');
+  };
+  try {
+    const manyDupRes = await ctx.dispatch(
+      createSession('绑定 g12345678 g12345678 g12345678 g12345678 g12345678', { userId: 'spam-u1' })
+    );
+    assert.equal(manyDupRes.ret.type, 'text');
+    assert.match(manyDupRes.ret.attrs.content, /最多同时传入 2 段代码/);
+
+    const threeDiffRes = await ctx.dispatch(
+      createSession('绑定 g11111111 g22222222 g33333333', { userId: 'spam-u1' })
+    );
+    assert.equal(threeDiffRes.ret.type, 'text');
+    assert.match(threeDiffRes.ret.attrs.content, /最多同时传入 2 段代码/);
+
+    const hugeTok = 'A'.repeat(70000);
+    const hugeRes = await ctx.dispatch(createSession(`绑定 ${hugeTok}`, { userId: 'spam-u1' }));
+    assert.equal(hugeRes.ret.type, 'text');
+    assert.match(hugeRes.ret.attrs.content, /长度超出允许上限/);
+    assert.equal(fetchCalls, 0);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 2. VEIL 1/1/4 全蓝 8 次 + 小饮料+16瓶 + 超长自定义参数与长借卡名渲染验证
+  const HifPlanner = require(path.join(ROOT, 'koishi-plugin', 'hif-planner.js'));
+  const HifParamsCodec = require(path.join(ROOT, 'koishi-plugin', 'hif-params-codec.js'));
+  const pluginDataDir = path.join(ROOT, 'koishi-plugin');
+  const engine = HifPlanner.loadHifEngine(pluginDataDir);
+  const supportCatalog = JSON.parse(fs.readFileSync(path.join(pluginDataDir, 'data', 'support.json'), 'utf8'));
+  const cidolCatalog = JSON.parse(fs.readFileSync(path.join(pluginDataDir, 'data', 'cidol.json'), 'utf8'));
+  const supportByKey = Object.fromEntries(supportCatalog.map((c) => [c.key, c]));
+  const cidolByKey = Object.fromEntries(cidolCatalog.map((c) => [c.key, c]));
+
+  const veilCode =
+    'hp1_QjI1PTAsQjI3PTAsQjM1PTUsQjM3PTIsQjM5PTIwLEI0MD0zMSxCNDI9MCxCNDM9MCxCNDU9MCxCNTA9MyxtZjI9ODAsbWYzPTAsbXAxPTE0LG1wMj0wLG1wMz0xMi42';
+  const dec = HifParamsCodec.decodeHifParams(veilCode);
+  const solved = HifPlanner.solveBestHifDeck(cidolByKey['hmsz-3-016'], null, engine, supportByKey, {
+    ...dec.solveOptions,
+    primaryMinSp: 2,
+  });
+  assert.equal(solved.ok, true);
+
+  const html = Renderer.buildHifDeckHtml({
+    ownerLabel: 'VEIL测试',
+    idol: cidolByKey['hmsz-3-016'],
+    characters,
+    result: solved.result,
+    dataDir: pluginDataDir,
+  });
+  assert.ok(html.includes('text-overflow: ellipsis'), '头部 .stat-s 应具备省略号截断防撑爆布局');
+  assert.ok(html.includes('1.55fr 0.9fr 1.15fr 1fr'), 'route-bar 应使用优化后的列宽比例');
+  assert.ok(html.includes('全蓝 8 次'), 'SP 摘要应展示全蓝 8 次');
+  assert.ok(html.includes('小饮料+16瓶'), '自由日策略应展示小饮料+16瓶');
+  assert.ok(html.includes('主练属性≥2SP'), '自定义参数摘要置前应保留主练属性≥2SP不被截断');
+});

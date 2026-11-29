@@ -122,9 +122,9 @@
     B50: 5,
   };
 
-  // 全量 22 种合理 6 卡配比 (n1+n2+n3=6, n3<=3)
+  // 全量 28 种 6 卡配比 (n1+n2+n3=6)
   const DECK_RATIOS = [];
-  for (let n3 = 0; n3 < 4; n3 += 1) {
+  for (let n3 = 0; n3 <= 6; n3 += 1) {
     for (let n1 = 6 - n3; n1 >= 0; n1 -= 1) {
       const n2 = 6 - n3 - n1;
       const ratioName = n3 === 0 ? `${n1} / ${n2}` : `${n1} / ${n2} / ${n3}`;
@@ -185,7 +185,7 @@
       if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch === '_') {
         const m = /^[A-Za-z_][A-Za-z0-9_]*/.exec(src.slice(i));
         const word = m[0];
-        if (word === 'if' || word === 'else') {
+        if (word === 'if' || word === 'else' || word === 'and' || word === 'or' || word === 'not') {
           tokens.push({ type: 'kw', value: word });
         } else {
           tokens.push({ type: 'id', value: word });
@@ -248,6 +248,8 @@
       }
       if (t.type === 'id') {
         consume();
+        if (t.value === 'True') return () => true;
+        if (t.value === 'False') return () => false;
         if (t.value === 'calc_seika') {
           return (_R, calcSeika) => Boolean(calcSeika);
         }
@@ -324,11 +326,42 @@
       return left;
     }
 
+    function parseNot() {
+      if (peek() && peek().type === 'kw' && peek().value === 'not') {
+        consume();
+        const operand = parseNot();
+        return (R, s) => !operand(R, s);
+      }
+      return parseCmp();
+    }
+
+    function parseAnd() {
+      let left = parseNot();
+      while (peek() && peek().type === 'kw' && peek().value === 'and') {
+        consume();
+        const right = parseNot();
+        const prev = left;
+        left = (R, s) => Boolean(prev(R, s)) && Boolean(right(R, s));
+      }
+      return left;
+    }
+
+    function parseOr() {
+      let left = parseAnd();
+      while (peek() && peek().type === 'kw' && peek().value === 'or') {
+        consume();
+        const right = parseAnd();
+        const prev = left;
+        left = (R, s) => Boolean(prev(R, s)) || Boolean(right(R, s));
+      }
+      return left;
+    }
+
     function parseIfExpr() {
-      const bodyFn = parseCmp();
+      const bodyFn = parseOr();
       if (peek() && peek().type === 'kw' && peek().value === 'if') {
         consume();
-        const condFn = parseCmp();
+        const condFn = parseOr();
         expect('kw', 'else');
         const elseFn = parseIfExpr();
         return (R, s) => (condFn(R, s) ? bodyFn(R, s) : elseFn(R, s));
@@ -376,47 +409,55 @@
     return splits;
   }
 
-  function precomputeSpSeqs() {
-    const byCount = Array.from({ length: 9 }, () => []);
-    const seen = new Set();
-    for (let mask = 0; mask < 256; mask += 1) {
-      // 保持与 Python itertools.product((1, 2), repeat=8) 完全一致顺序
-      const seq = [];
-      let sp1Count = 0;
-      const ev0 = [];
-      const ev1 = [];
-      let sum0 = 0;
-      let sum1 = 0;
-      for (let w = 0; w < 8; w += 1) {
-        const pick = ((mask >> (7 - w)) & 1) + 1;
-        seq.push(pick);
-        if (pick === 1) {
-          sp1Count += 1;
-          ev0.push(SP_PRIMARY_BONUS[w]);
-          ev1.push(SP_OTHER_BONUS[w]);
-          sum0 += SP_PRIMARY_BONUS[w];
-          sum1 += SP_OTHER_BONUS[w];
-        } else {
-          ev1.push(SP_PRIMARY_BONUS[w]);
-          ev0.push(SP_OTHER_BONUS[w]);
-          sum1 += SP_PRIMARY_BONUS[w];
-          sum0 += SP_OTHER_BONUS[w];
+  // HIF 实测副属性归属：点一属加二属，点二属加一属，点三属加二属
+  const SP_SECONDARY_SLOT = [1, 0, 1];
+
+  function precomputeSpGroups() {
+    const groupsMap = new Map();
+    const pairs = [
+      [0, 1],
+      [0, 2],
+      [1, 2],
+    ];
+    for (const [sA, sB] of pairs) {
+      for (let mask = 0; mask < 256; mask += 1) {
+        const seq = [];
+        const counts = [0, 0, 0];
+        const ev = [[], [], []];
+        const sums = [0, 0, 0];
+        for (let w = 0; w < 8; w += 1) {
+          const s = ((mask >> (7 - w)) & 1) === 0 ? sA : sB;
+          seq.push(s + 1);
+          counts[s] += 1;
+          ev[s].push(SP_PRIMARY_BONUS[w]);
+          sums[s] += SP_PRIMARY_BONUS[w];
+          const sec = SP_SECONDARY_SLOT[s];
+          ev[sec].push(SP_OTHER_BONUS[w]);
+          sums[sec] += SP_OTHER_BONUS[w];
+        }
+        const gKey = counts.join(',');
+        if (!groupsMap.has(gKey)) {
+          groupsMap.set(gKey, { key: gKey, counts, pair: [sA, sB], seen: new Set(), variants: [] });
+        }
+        const grp = groupsMap.get(gKey);
+        const vKey = sums.join(',');
+        if (!grp.seen.has(vKey)) {
+          grp.seen.add(vKey);
+          grp.variants.push({ seq, counts, events: ev, sums });
         }
       }
-      const key = `${sp1Count}:${sum0}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        byCount[sp1Count].push({
-          seq,
-          sp1Count,
-          sp2Count: 8 - sp1Count,
-          events: [ev0, ev1, []],
-          sum0,
-          sum1,
-        });
-      }
     }
-    return byCount;
+    const list = Array.from(groupsMap.values());
+    // 优先遍历纯单色与一/二属组合，以尽早推高 bestGlobalEff 剪枝上界
+    list.sort((a, b) => {
+      const aPure = a.counts.some((c) => c === 8) ? 0 : 1;
+      const bPure = b.counts.some((c) => c === 8) ? 0 : 1;
+      if (aPure !== bPure) return aPure - bPure;
+      const aHas3 = a.counts[2] > 0 ? 1 : 0;
+      const bHas3 = b.counts[2] > 0 ? 1 : 0;
+      return aHas3 - bHas3;
+    });
+    return list;
   }
 
   function precomputeExamAllocs() {
@@ -476,7 +517,7 @@
   }
 
   const UNIQUE_BIZ_SPLITS = precomputeBizSplits();
-  const UNIQUE_SP_SEQS_BY_COUNT = precomputeSpSeqs();
+  const ALL_SP_GROUPS = precomputeSpGroups();
   const EXAM_ALLOC_CANDIDATES = precomputeExamAllocs();
   const STRICT_ACTION_COUNTS = enumerateStrictActionCounts();
 
@@ -795,7 +836,7 @@
     const extraItems = pool.filter((x) => extraMustIds.has(x.card.id));
     if (extraItems.length !== extraMustIds.size) return null;
 
-    let bestTotal = -1;
+    let bestTotal = -Infinity;
     let bestPicks = null;
 
     let borrowCandidates = [null];
@@ -861,12 +902,25 @@
     return bestPicks;
   }
 
-  const BLUE_PROBES = [
+  const BASE_PAIR_PROBES = [
     [450.0, 1200.0, 200.0],
     [850.0, 850.0, 200.0],
     [1350.0, 550.0, 200.0],
     [1750.0, 350.0, 420.0],
   ];
+
+  function getBlueProbesForPair(pair) {
+    const [sA, sB] = pair || [0, 1];
+    if (sA === 0 && sB === 1) return BASE_PAIR_PROBES;
+    const sC = 3 - sA - sB;
+    return BASE_PAIR_PROBES.map(([a, b, c]) => {
+      const arr = [0, 0, 0];
+      arr[sA] = a;
+      arr[sB] = b;
+      arr[sC] = sC === 1 ? Math.max(c, 420.0) : c;
+      return arr;
+    });
+  }
 
   function generateCandidateDecksForRatio({
     slotAttrs,
@@ -881,6 +935,7 @@
     forceBigDrink,
     colorPickCache,
     minSpBySlot = [0, 0, 0],
+    blueProbes = BASE_PAIR_PROBES,
   }) {
     const daSlot = slotAttrs.indexOf(2);
     const blueExtraMust = new Set();
@@ -908,7 +963,7 @@
 
     const seenDecks = new Map();
 
-    for (const blues of BLUE_PROBES) {
+    for (const blues of blueProbes) {
       for (const bAttr of borrowAttrChoices) {
         const slotResults = [];
         const supPct = [0.0, 0.0, 0.0];
@@ -1076,7 +1131,40 @@
     const calcSeika = Boolean(options.calcSeika);
     const primaryMinSp = [1, 2, 3].includes(Number(options.primaryMinSp)) ? Number(options.primaryMinSp) : 0;
     const spSummaryTag = primaryMinSp > 0 ? `主练属性≥${primaryMinSp}SP` : '';
-    const effectiveCustomSummary = [customSummary, spSummaryTag].filter(Boolean).join(' · ');
+    const effectiveCustomSummary = [spSummaryTag, customSummary].filter(Boolean).join(' · ');
+
+    // O(1) 前置可行性检查：无解场景直接快速失败，避免无剪枝全量枚举阻塞主线程
+    if (boxLbs != null) {
+      let ownedEligibleCount = 0;
+      const ownedSpByAttr = { 1: 0, 2: 0, 3: 0 };
+      const hasUnownedSp = { 1: false, 2: false, 3: false };
+      for (const c of engine.cards) {
+        if (c.plan !== 0 && c.plan !== idolPlan) continue;
+        const owned = isCardOwned(boxLbs, c.supportKey);
+        if (owned) ownedEligibleCount += 1;
+        if (c.isSp === 1) {
+          if (owned) ownedSpByAttr[c.attr] += 1;
+          else hasUnownedSp[c.attr] = true;
+        }
+      }
+      if (ownedEligibleCount < 5) {
+        return {
+          ok: false,
+          error: '当前绑定的支援卡数量不足，无法组成 6 卡配队（至少需持有 5 张同流派/通用可用支援卡）。',
+        };
+      }
+      if (primaryMinSp > 0) {
+        const canSatisfyAnyAttr = [1, 2, 3].some(
+          (attr) => ownedSpByAttr[attr] + (hasUnownedSp[attr] ? 1 : 0) >= primaryMinSp
+        );
+        if (!canSatisfyAnyAttr) {
+          return {
+            ok: false,
+            error: `当前绑定的支援卡不足以满足「主练属性至少 ${primaryMinSp} 张 SP 卡」的 6 卡配队要求，请降低 SP 限制（如改用 ${primaryMinSp > 1 ? `${primaryMinSp - 1}sp 或` : ''}不加 sp 参数）后重试。`,
+          };
+        }
+      }
+    }
 
     const realStats = getIdolRealStats(idol);
     const slotAttrs = idolAttrOrder(realStats);
@@ -1086,8 +1174,8 @@
     const spGainCache = new Map();
     const exGainCache = new Map();
 
-    const getSpGainArr = (sp1Count, s, totalPctVal, spVariants) => {
-      const ck = `${sp1Count}:${s}:${totalPctVal}`;
+    const getSpGainArr = (groupKey, s, totalPctVal, spVariants) => {
+      const ck = `${groupKey}:${s}:${totalPctVal}`;
       let arr = spGainCache.get(ck);
       if (arr) return arr;
       const m = 1.0 + totalPctVal / 100.0;
@@ -1141,30 +1229,31 @@
     const miniOwned = isCardOwned(boxLbs, '2-0007');
     const trifoldOwned = isCardOwned(boxLbs, TRIFOLD_SUPPORT_KEY);
     const bigOwned = isCardOwned(boxLbs, BIG_DRINK_SUPPORT_KEY);
-    const miniFlags = [false, true];
     const triFlags = hasSenseItemDrinks ? [false, true] : [false];
     const bigFlags = hasSenseItemDrinks ? [false, true] : [false];
 
     for (const act of STRICT_ACTION_COUNTS) {
       const actLabel = `${act.consult}相谈/${act.supply}支给/${act.outing}外出/${act.special}特指`;
-      for (let sp1Count = 8; sp1Count >= 0; sp1Count -= 1) {
-        const sp2Count = 8 - sp1Count;
-        // 主训练属性判定：4/4 平分时一属或二属任一满足 >= primaryMinSp 即可
-        const minSpPatterns =
-          primaryMinSp === 0
-            ? [[0, 0, 0]]
-            : sp1Count > sp2Count
-              ? [[primaryMinSp, 0, 0]]
-              : sp2Count > sp1Count
-                ? [[0, primaryMinSp, 0]]
-                : [
-                    [primaryMinSp, 0, 0],
-                    [0, primaryMinSp, 0],
-                  ];
-        const spVariants = UNIQUE_SP_SEQS_BY_COUNT[sp1Count];
+      for (const spGroup of ALL_SP_GROUPS) {
+        const [c0, c1, c2] = spGroup.counts;
+        // 主训练属性判定：取最高 SP 次数的属性，若并列（如 4/4/0、4/0/4、0/4/4）则任意并列属性满足 >= primaryMinSp 即可
+        let minSpPatterns = [[0, 0, 0]];
+        if (primaryMinSp > 0) {
+          const maxSp = Math.max(c0, c1, c2);
+          minSpPatterns = [];
+          for (let s = 0; s < 3; s += 1) {
+            if (spGroup.counts[s] === maxSp) {
+              const pat = [0, 0, 0];
+              pat[s] = primaryMinSp;
+              minSpPatterns.push(pat);
+            }
+          }
+        }
+        const spVariants = spGroup.variants;
         const repSeq = spVariants[0].seq;
-        let daSpCount = 0;
-        for (const x of repSeq) if (x === daSlot + 1) daSpCount += 1;
+        const daSpCount = spGroup.counts[daSlot];
+        const blueProbes = getBlueProbesForPair(spGroup.pair);
+        const miniFlags = daSpCount > 0 ? [false, true] : [false];
 
         const drinkModes = [];
         for (const forceMini of miniFlags) {
@@ -1227,6 +1316,7 @@
                 forceBigDrink: dm.forceBig,
                 colorPickCache,
                 minSpBySlot,
+                blueProbes,
               });
             let candDecks;
             if (minSpPatterns.length === 1) {
@@ -1246,7 +1336,7 @@
             }
 
             for (const deck of candDecks) {
-              if (!dm.forceMini && deck.cards.some((c) => c.isMiniDrink)) continue;
+              if (!dm.forceMini && daSpCount > 0 && deck.cards.some((c) => c.isMiniDrink)) continue;
               if (!dm.forceTri && deck.cards.some((c) => c.isTrifoldDrink)) continue;
               if (!dm.forceBig && deck.cards.some((c) => c.isBigDrink)) continue;
 
@@ -1255,9 +1345,9 @@
               const tp2 = roundN(realStats[`${slotKey2}Rate`] + hifGlobalPct + memPct[2] + deck.supPct[2], 4);
               const totalPctDisplay = [roundN(tp0, 2), roundN(tp1, 2), roundN(tp2, 2)];
 
-              const spArr0 = getSpGainArr(sp1Count, 0, tp0, spVariants);
-              const spArr1 = getSpGainArr(sp1Count, 1, tp1, spVariants);
-              const spArr2 = getSpGainArr(sp1Count, 2, tp2, spVariants);
+              const spArr0 = getSpGainArr(spGroup.key, 0, tp0, spVariants);
+              const spArr1 = getSpGainArr(spGroup.key, 1, tp1, spVariants);
+              const spArr2 = getSpGainArr(spGroup.key, 2, tp2, spVariants);
               const exArr0 = getExGainArr(0, tp0);
               const exArr1 = getExGainArr(1, tp1);
               const exArr2 = getExGainArr(2, tp2);

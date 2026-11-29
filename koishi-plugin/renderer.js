@@ -764,15 +764,17 @@ function buildHifDeckHtml({ ownerLabel, idol, characters, result, dataDir }) {
     border-radius: 12px;
     padding: 10px 16px;
     min-width: 175px;
+    max-width: 240px;
   }
   .stat-box.highlight {
     border-color: rgba(250, 204, 21, 0.48);
     background: linear-gradient(135deg, rgba(15, 23, 42, 0.88), rgba(49, 24, 59, 0.65));
+    max-width: 295px;
   }
   .stat-k { font-size: 11px; color: #94a3b8; font-weight: 700; }
   .stat-v { font-size: 26px; font-weight: 900; color: #38bdf8; margin-top: 2px; line-height: 1.1; }
   .stat-box.highlight .stat-v { color: #fde047; }
-  .stat-s { font-size: 11px; color: #cbd5e1; margin-top: 3px; }
+  .stat-s { font-size: 11px; color: #cbd5e1; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   .deck-grid {
     display: grid;
@@ -875,7 +877,7 @@ function buildHifDeckHtml({ ownerLabel, idol, characters, result, dataDir }) {
 
   .route-bar {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: 1.55fr 0.9fr 1.15fr 1fr;
     gap: 10px;
     margin-bottom: 12px;
   }
