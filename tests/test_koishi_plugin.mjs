@@ -1649,8 +1649,8 @@ test('绑定防刷限制与 buildHifDeckHtml 三属全蓝布局渲染验证', as
     dataDir: pluginDataDir,
   });
   assert.ok(html.includes('text-overflow: ellipsis'), '头部 .stat-s 应具备省略号截断防撑爆布局');
-  assert.ok(html.includes('1.55fr 0.9fr 1.15fr 1fr'), 'route-bar 应使用优化后的列宽比例');
+  assert.ok(html.includes('1.5fr 1fr 1.2fr'), 'route-bar 应使用 3 列列宽比例');
   assert.ok(html.includes('全蓝 8 次'), 'SP 摘要应展示全蓝 8 次');
-  assert.ok(html.includes('小饮料+16瓶'), '自由日策略应展示小饮料+16瓶');
+  assert.equal(html.includes('自由日策略'), false, '拼图不应再显示自由日策略栏');
   assert.ok(html.includes('主练属性≥2SP'), '自定义参数摘要置前应保留主练属性≥2SP不被截断');
 });

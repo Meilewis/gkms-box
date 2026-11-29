@@ -671,18 +671,6 @@ function buildHifDeckHtml({ ownerLabel, idol, characters, result, dataDir }) {
   const attrShort = { 1: '红', 2: '蓝', 3: '黄' };
   const examSummary = `一测→${attrShort[result.slotAttrs[result.examTargets[0]]]} · 二测→${attrShort[result.slotAttrs[result.examTargets[1]]]} · 三测→${attrShort[result.slotAttrs[result.examTargets[2]]]}`;
   const bizSummary = summarizeBizPlan(result.bizChoices, result.slotAttrs);
-  const drinkTags = [];
-  if (result.miniDrinkActive && result.miniDrinks > 0) drinkTags.push(`小饮料+${result.miniDrinks}`);
-  if (result.trifoldDrinkActive && result.trifoldDrinks > 0) drinkTags.push(`三折叠+${result.trifoldDrinks}`);
-  if (result.bigDrinkActive && result.bigDrinks > 0) drinkTags.push(`大饮料+${result.bigDrinks}`);
-  const drinkSuffix =
-    drinkTags.length === 1
-      ? ` · ${drinkTags[0]}瓶`
-      : drinkTags.length > 1
-        ? ` · ${drinkTags.join(' / ')}瓶`
-        : '';
-  const freeSummary =
-    `${result.actCounts.consult}相谈 / ${result.actCounts.supply}支给 / ${result.actCounts.outing}外出${drinkSuffix}`;
   const ratioShort = formatShortRatio(result.slotAttrs, result.slotCounts);
   const rawCustomSummary = String(result.customSummary || '').trim();
   const customChars = Array.from(rawCustomSummary);
@@ -877,7 +865,7 @@ function buildHifDeckHtml({ ownerLabel, idol, characters, result, dataDir }) {
 
   .route-bar {
     display: grid;
-    grid-template-columns: 1.55fr 0.9fr 1.15fr 1fr;
+    grid-template-columns: 1.5fr 1fr 1.2fr;
     gap: 10px;
     margin-bottom: 12px;
   }
@@ -944,10 +932,6 @@ function buildHifDeckHtml({ ownerLabel, idol, characters, result, dataDir }) {
       <div class="route-item">
         <div class="route-k">6 次营业选色</div>
         <div class="route-v">${escapeHtml(bizSummary)}</div>
-      </div>
-      <div class="route-item">
-        <div class="route-k">自由日策略</div>
-        <div class="route-v">${escapeHtml(freeSummary)}</div>
       </div>
     </section>
 
