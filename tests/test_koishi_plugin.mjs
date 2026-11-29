@@ -1487,3 +1487,104 @@ test('绑定+<旧版代码> 端到端支持 Box导出器1.0 支援卡与 P 卡�
   assert.equal(r3.nextCalled, false);
   assert.match(s3.sent[0].attrs.content, /支援卡 2 张、P卡 2 项/);
 });
+
+test('extractHifSpOption 与 hif配卡 1sp/2sp/3sp 指令端到端集成测试', async () => {
+  // 1. 纯参数剥离单元测试
+  const s1 = Plugin.extractHifSpOption('莉波 2sp');
+  assert.deepEqual(s1, { ok: true, primaryMinSp: 2, remainQuery: '莉波' });
+
+  const s2 = Plugin.extractHifSpOption('３ＳＰ 姬崎莉波 ガラクタロード');
+  assert.deepEqual(s2, { ok: true, primaryMinSp: 3, remainQuery: '姬崎莉波 ガラクタロード' });
+
+  const sSame = Plugin.extractHifSpOption('1sp 莉波 1SP');
+  assert.deepEqual(sSame, { ok: true, primaryMinSp: 1, remainQuery: '莉波' });
+
+  const sConflict = Plugin.extractHifSpOption('1sp 莉波 3sp');
+  assert.equal(sConflict.ok, false);
+  assert.match(sConflict.error, /请勿同时指定多个不同的 SP 卡下限/);
+
+  const sZero = Plugin.extractHifSpOption('莉波 0sp');
+  assert.equal(sZero.ok, false);
+  assert.match(sZero.error, /仅支持 1sp \/ 2sp \/ 3sp/);
+
+  const sFour = Plugin.extractHifSpOption('莉波 4sp');
+  assert.equal(sFour.ok, false);
+  assert.match(sFour.error, /仅支持 1sp \/ 2sp \/ 3sp/);
+
+  // 普通包含 sp 字样的文本若非 <数字>sp 独立 token 不应误伤
+  const sNormal = Plugin.extractHifSpOption('莉波 special');
+  assert.deepEqual(sNormal, { ok: true, primaryMinSp: 0, remainQuery: '莉波 special' });
+
+  // 2. 端到端 hif配卡 指令测试
+  const realB64 =
+    'My0xMjItNCwzLTExNC0xLDMtMTEwLTQsMy0xMDctNCwzLTk2LTEsMy05NC0xLDMtOTItMCwzLTkwLTAsMy04OS0xLDMtODMtMSwzLTgyLTEsMy04MS0xLDMtNzktMSwzLTc4LTEsMy03Ni0wLDMtNzAtMCwzLTY5LTQsMy02Ni00LDMtNjQtNCwzLTYyLTAsMy01OC0zLDMtNTctMCwzLTU1LTAsMy00Ni0wLDMtNDQtMCwzLTQyLTAsMy0zNy0wLDMtMzUtMCwzLTM0LTMsMy0zMS0wLDMtMjgtMSwzLTI3LTMsMy0yNS00LDMtMjQtMCwzLTIyLTEsMy0xOC0wLDMtMTctMCwzLTE2LTAsMy0xMy0wLDMtMTItMSwzLTExLTIsMy05LTQsMy03LTQsMy02LTAsMy01LTQsMy00LTAsMy0zLTAsMy0yLTQsMy0wLTAsMi04Mi0wLDItODEtMCwyLTcyLTQsMi02OC0wLDItNjEtNCwyLTQzLTQsMi03LTQsMi0zLTQsMi0xLTQ=';
+  const sparseNoSpEnoughB64 = Buffer.from('3-0070-4,3-0069-4,3-0055-4,3-0064-4,3-0107-4', 'utf8').toString('base64');
+
+  const db = createMockDb();
+  await db.upsert('gkms_box_binding', [
+    {
+      userKey: 'qq:sp-rich',
+      shortCode: '',
+      supportCode: realB64,
+      cidolCode: '',
+      supportCount: 58,
+      cidolCount: 0,
+      updatedAt: new Date(),
+    },
+    {
+      userKey: 'qq:sp-poor',
+      shortCode: '',
+      supportCode: sparseNoSpEnoughB64,
+      cidolCode: '',
+      supportCount: 5,
+      cidolCount: 0,
+      updatedAt: new Date(),
+    },
+  ]);
+
+  const capturedPages = [];
+  const ctx = createMockCtx(db, { cooldownSeconds: 60, boxQueryRecallSeconds: 0 }, () => {
+    const p = createFakePage({ boundingBox: { x: 0, y: 0, width: 1200, height: 960 } });
+    capturedPages.push(p);
+    return p;
+  });
+
+  // 2a. 4sp 越界拦截且不扣冷却
+  const badSpRes = await ctx.dispatch(createSession('hif配卡 姬崎莉波 ガラクタロード 4sp', { userId: 'sp-rich' }));
+  assert.equal(badSpRes.ret.type, 'text');
+  assert.match(badSpRes.ret.attrs.content, /仅支持 1sp \/ 2sp \/ 3sp/);
+
+  // 2b. 只发 2sp 缺少 P 卡提示且不扣冷却
+  const onlySpRes = await ctx.dispatch(createSession('hif配卡 2sp', { userId: 'sp-rich' }));
+  assert.equal(onlySpRes.ret.type, 'text');
+  assert.match(onlySpRes.ret.attrs.content, /请附上 P 卡名称/);
+
+  // 2c. 合法 2sp（前两步均未扣冷却，此处可直接成功出图，且 HTML 页脚展示 主练属性≥2SP）
+  const ok2SpRes = await ctx.dispatch(createSession('hif配卡 姬崎莉波 ガラクタロード 2sp', { userId: 'sp-rich' }));
+  assert.equal(ok2SpRes.ret.type, 'image');
+  assert.ok(capturedPages[0].handlers.html.includes('主练属性≥2SP'));
+
+  // 2d. 3sp 与 hp1_ 参数码前置混排同样成功
+  const HifParamsCodec = require(path.join(ROOT, 'koishi-plugin', 'hif-params-codec.js'));
+  const customCode = HifParamsCodec.encodeHifParams({ ...HifParamsCodec.getDefaultParams(), mp1: 20 });
+  const ctxNoCd = createMockCtx(db, { cooldownSeconds: 0, boxQueryRecallSeconds: 0 }, () => {
+    const p = createFakePage({ boundingBox: { x: 0, y: 0, width: 1200, height: 960 } });
+    capturedPages.push(p);
+    return p;
+  });
+  const mixRes = await ctxNoCd.dispatch(
+    createSession(`hif配卡 3SP ${customCode} 姬崎莉波 ガラクタロード`, { userId: 'sp-rich' })
+  );
+  assert.equal(mixRes.ret.type, 'image');
+  const mixHtml = capturedPages[capturedPages.length - 1].handlers.html;
+  assert.ok(mixHtml.includes('一属回忆%=20%'));
+  assert.ok(mixHtml.includes('主练属性≥3SP'));
+
+  // 2e. SP 卡不足 BOX 请求 3sp 优雅报错并退还冷却（后续无 sp 可直接成功）
+  const poorErrRes = await ctx.dispatch(createSession('hif配卡 姬崎莉波 ガラクタロード 3sp', { userId: 'sp-poor' }));
+  assert.equal(poorErrRes.ret.type, 'text');
+  assert.match(poorErrRes.ret.attrs.content, /主练属性至少 3 张 SP 卡/);
+
+  const poorRetryRes = await ctx.dispatch(createSession('hif配卡 姬崎莉波 ガラクタロード', { userId: 'sp-poor' }));
+  assert.equal(poorRetryRes.ret.type, 'image');
+});

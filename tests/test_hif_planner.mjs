@@ -513,3 +513,237 @@ test('新增 7 张 S 卡及 3-0117 t强化词条变量求值无 NaN/undefined', 
   assert.equal(solved.ok, true);
   assert.ok(Number.isFinite(solved.result.rating.finalRating) && solved.result.rating.finalRating > 30000);
 });
+
+test('solveBestHifDeck 支持 primaryMinSp (1/2/3)、4/4 平分规则与借卡不优先偏向 SP', () => {
+  const engine = HifPlanner.loadHifEngine(PLUGIN_DIR);
+  const HifParamsCodec = require(path.join(PLUGIN_DIR, 'hif-params-codec.js'));
+
+  const checkPrimarySpRule = (res, minSp) => {
+    assert.equal(res.cards.length, 6, '配队必须严格等于 6 张支援卡');
+    let sp1Count = 0;
+    let sp2Count = 0;
+    for (const s of res.spSeq) {
+      if (s === 1) sp1Count += 1;
+      else if (s === 2) sp2Count += 1;
+    }
+    const slot1Sp = res.cards.filter((c) => c.slot === 1 && c.isSp).length;
+    const slot2Sp = res.cards.filter((c) => c.slot === 2 && c.isSp).length;
+    if (sp1Count > sp2Count) {
+      assert.ok(slot1Sp >= minSp, `一属为主训练(${sp1Count}/${sp2Count})，预期 slot1 SP >= ${minSp}，实际 ${slot1Sp}`);
+    } else if (sp2Count > sp1Count) {
+      assert.ok(slot2Sp >= minSp, `二属为主训练(${sp1Count}/${sp2Count})，预期 slot2 SP >= ${minSp}，实际 ${slot2Sp}`);
+    } else {
+      assert.ok(
+        Math.max(slot1Sp, slot2Sp) >= minSp,
+        `4/4 平分时一属或二属任一须 >= ${minSp} SP，实际 slot1=${slot1Sp}, slot2=${slot2Sp}`
+      );
+    }
+  };
+
+  // 1. 全 4 破 (hrnm-3-017) 下 0/1/2/3sp 总评单调不增且全部满足主练属性 SP 下限
+  const allMaxRatings = [];
+  for (const minSp of [0, 1, 2, 3]) {
+    const r = HifPlanner.solveBestHifDeck(
+      cidolByKey['hrnm-3-017'],
+      null,
+      engine,
+      supportByKey,
+      minSp > 0 ? { primaryMinSp: minSp } : {}
+    );
+    assert.equal(r.ok, true, `全4破 ${minSp}sp 求解失败: ${r.error}`);
+    assert.equal(r.result.primaryMinSp, minSp);
+    if (minSp > 0) {
+      checkPrimarySpRule(r.result, minSp);
+      assert.ok(r.result.customSummary.includes(`主练属性≥${minSp}SP`));
+    }
+    allMaxRatings.push(r.result.rating.finalRating);
+  }
+  assert.ok(
+    allMaxRatings[0] >= allMaxRatings[1] &&
+      allMaxRatings[1] >= allMaxRatings[2] &&
+      allMaxRatings[2] >= allMaxRatings[3],
+    `SP 约束越紧总评不应反超: ${JSON.stringify(allMaxRatings)}`
+  );
+
+  // 2. 真实用户 BOX 下 1/2/3sp 求解均满足规则，且与 hp1 参数码合并摘要、不污染原 solveOptions
+  const decBox = Codec.decodeSupportBox(REAL_BOX_B64, supportByKey);
+  assert.equal(decBox.ok, true);
+  const fullBoxLbs = Object.fromEntries(supportCatalog.map((c) => [c.key, -1]));
+  Object.assign(fullBoxLbs, decBox.map);
+
+  const realRatings = [];
+  for (const minSp of [0, 1, 2, 3]) {
+    const t0 = Date.now();
+    const r = HifPlanner.solveBestHifDeck(
+      cidolByKey['hrnm-3-017'],
+      fullBoxLbs,
+      engine,
+      supportByKey,
+      minSp > 0 ? { primaryMinSp: minSp } : {}
+    );
+    const dt = Date.now() - t0;
+    assert.equal(r.ok, true, `真实 BOX ${minSp}sp 求解失败: ${r.error}`);
+    assert.ok(dt < 2500, `真实 BOX ${minSp}sp 求解耗时过长: ${dt}ms`);
+    if (minSp > 0) checkPrimarySpRule(r.result, minSp);
+    realRatings.push(r.result.rating.finalRating);
+  }
+  assert.ok(
+    realRatings[0] >= realRatings[1] && realRatings[1] >= realRatings[2] && realRatings[2] >= realRatings[3],
+    `真实 BOX SP 约束总评应单调不增: ${JSON.stringify(realRatings)}`
+  );
+
+  const hpCode = HifParamsCodec.encodeHifParams({ ...HifParamsCodec.getDefaultParams(), mp1: 20 });
+  const hpDec = HifParamsCodec.decodeHifParams(hpCode);
+  assert.equal(hpDec.ok, true);
+  const mergedOptions = { ...hpDec.solveOptions, primaryMinSp: 2 };
+  const mergedRes = HifPlanner.solveBestHifDeck(
+    cidolByKey['hrnm-3-017'],
+    fullBoxLbs,
+    engine,
+    supportByKey,
+    mergedOptions
+  );
+  assert.equal(mergedRes.ok, true);
+  assert.ok(mergedRes.result.customSummary.includes('一属回忆%=20%'));
+  assert.ok(mergedRes.result.customSummary.includes('主练属性≥2SP'));
+  assert.equal(Object.prototype.hasOwnProperty.call(hpDec.solveOptions, 'primaryMinSp'), false);
+
+  // 3. 4/4 平分任意一属满足即可 & SP 不足优雅提示
+  const splitBox44 = {
+    '3-0070': 4, // Da SP
+    '3-0030': 4, // Da SP
+    '2-0007': 4, // Da SP (二属满足 3 SP，一属 Vi 0 SP)
+    '3-0107': 4, // Vo 非SP
+    '3-0064': 4, // Vi 非SP
+  };
+  const r44Check = HifPlanner.solveBestHifDeck(cidolByKey['hrnm-3-017'], splitBox44, engine, supportByKey, {
+    primaryMinSp: 3,
+  });
+  assert.equal(r44Check.ok, true);
+  checkPrimarySpRule(r44Check.result, 3);
+
+  const only1SpBox = {
+    '3-0070': 4, // Da SP（全盒唯一 SP 卡，加上借卡最多 2 张，无法凑齐 3 张）
+    '3-0069': 4, // Da 非SP
+    '3-0055': 4, // Da 非SP
+    '3-0064': 4, // Vi 非SP
+    '3-0107': 4, // Vo 非SP
+  };
+  const rFail3Sp = HifPlanner.solveBestHifDeck(cidolByKey['hrnm-3-017'], only1SpBox, engine, supportByKey, {
+    primaryMinSp: 3,
+  });
+  assert.equal(rFail3Sp.ok, false);
+  assert.match(rFail3Sp.error, /主练属性至少 3 张 SP 卡/);
+
+  // 4. 借卡不优先考虑 SP：
+  // 4a. 自持全是 0 张 SP，要求 primaryMinSp: 2（最多借 1 张）必然无法满足，优雅报错
+  const hifRaw = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'data', 'hif_cards.json'), 'utf8'));
+  const nonSpCards = hifRaw.cards.filter((c) => (c.plan === 0 || c.plan === 1) && c.isSp === 0);
+  const noSpBox = {};
+  for (const c of nonSpCards.filter((x) => x.attr === 1 || x.attr === 2).slice(0, 6)) {
+    noSpBox[c.supportKey] = 4;
+  }
+  const rNoSp2 = HifPlanner.solveBestHifDeck(cidolByKey['hrnm-3-017'], noSpBox, engine, supportByKey, {
+    primaryMinSp: 2,
+  });
+  assert.equal(rNoSp2.ok, false);
+  assert.match(rNoSp2.error, /主练属性至少 2 张 SP 卡/);
+
+  // 4b. 构造 12 张高分非 SP 卡 + 1 张低分 SP 卡的定制引擎，验证不会越出 topBorrow 刻意借低分 SP 卡
+  const synthCards = [];
+  const zeroExprs = {
+    noItem: Object.fromEntries([0, 1, 2, 3, 4].map((lb) => [String(lb), ['0', '0', '0']])),
+    withItem: Object.fromEntries([0, 1, 2, 3, 4].map((lb) => [String(lb), ['0', '0', '0']])),
+  };
+  const highExprs = {
+    noItem: Object.fromEntries([0, 1, 2, 3, 4].map((lb) => [String(lb), ['300', '300', '300']])),
+    withItem: Object.fromEntries([0, 1, 2, 3, 4].map((lb) => [String(lb), ['300', '300', '300']])),
+  };
+  // Vo 6 张非SP + Da 11 张高分非SP + Da 1 张零分SP
+  for (let i = 1; i <= 6; i += 1) {
+    synthCards.push({
+      id: i,
+      supportKey: `3-900${i}`,
+      rawName: `VoHigh${i}`,
+      jpName: `VoHigh${i}`,
+      attr: 1,
+      plan: 1,
+      isSp: 0,
+      pcts: Object.fromEntries([0, 1, 2, 3, 4].map((lb) => [String(lb), [10, 10, 10]])),
+      exprs: highExprs,
+      deps: [],
+    });
+  }
+  for (let i = 1; i <= 11; i += 1) {
+    synthCards.push({
+      id: 100 + i,
+      supportKey: `3-91${String(i).padStart(2, '0')}`,
+      rawName: `DaHigh${i}`,
+      jpName: `DaHigh${i}`,
+      attr: 2,
+      plan: 1,
+      isSp: 0,
+      pcts: Object.fromEntries([0, 1, 2, 3, 4].map((lb) => [String(lb), [15, 15, 15]])),
+      exprs: highExprs,
+      deps: [],
+    });
+  }
+  // 把低分 SP 卡分别塞到 Vo 与 Da（综合分均为 0，远低于 topBorrow 前 need+6 名额）
+  synthCards.push({
+    id: 901,
+    supportKey: '3-9901',
+    rawName: 'VoLowSp',
+    jpName: 'VoLowSp',
+    attr: 1,
+    plan: 1,
+    isSp: 1,
+    pcts: Object.fromEntries([0, 1, 2, 3, 4].map((lb) => [String(lb), [0, 0, 0]])),
+    exprs: zeroExprs,
+    deps: [],
+  });
+  synthCards.push({
+    id: 902,
+    supportKey: '3-9902',
+    rawName: 'DaLowSp',
+    jpName: 'DaLowSp',
+    attr: 2,
+    plan: 1,
+    isSp: 1,
+    pcts: Object.fromEntries([0, 1, 2, 3, 4].map((lb) => [String(lb), [0, 0, 0]])),
+    exprs: zeroExprs,
+    deps: [],
+  });
+  // 同时让 VoHigh 多加 5 张以确保 Vo 也有 11 张高分非SP，确保 need<=4 时 Vo/Da 的 topBorrow (need+6<=10) 都不含 LowSp
+  for (let i = 7; i <= 11; i += 1) {
+    synthCards.push({
+      id: i,
+      supportKey: `3-90${String(i).padStart(2, '0')}`,
+      rawName: `VoHigh${i}`,
+      jpName: `VoHigh${i}`,
+      attr: 1,
+      plan: 1,
+      isSp: 0,
+      pcts: Object.fromEntries([0, 1, 2, 3, 4].map((lb) => [String(lb), [10, 10, 10]])),
+      exprs: highExprs,
+      deps: [],
+    });
+  }
+  const synthEngine = HifPlanner.buildHifEngineFromData({ cards: synthCards }, 'synthetic-test');
+  const synthOwnedBox = {
+    '3-9001': 4,
+    '3-9002': 4,
+    '3-9003': 4,
+    '3-9101': 4,
+    '3-9102': 4,
+    '3-9103': 4,
+  };
+  const rBorrowNoSpBias = HifPlanner.solveBestHifDeck(
+    cidolByKey['hrnm-3-017'],
+    synthOwnedBox,
+    synthEngine,
+    supportByKey,
+    { primaryMinSp: 1 }
+  );
+  assert.equal(rBorrowNoSpBias.ok, false, '借卡不应优先刻意去借排在综合分前列的低分 SP 卡');
+  assert.match(rBorrowNoSpBias.error, /主练属性至少 1 张 SP 卡/);
+});

@@ -837,7 +837,7 @@
       const optSp = entries.filter((e) => !e.must && e.isSp).sort((a, b) => b.approxVal - a.approxVal);
       const optNon = entries.filter((e) => !e.must && !e.isSp).sort((a, b) => b.approxVal - a.approxVal);
 
-      if (optSp.length < needMoreSp || optSp.length + optNon.length < remNeed) continue;
+      if (needMoreSp > remNeed || optSp.length < needMoreSp || optSp.length + optNon.length < remNeed) continue;
 
       const chosen = mustList.concat(optSp.slice(0, needMoreSp));
       const restPool = optSp
@@ -880,6 +880,7 @@
     forceTrifoldDrink,
     forceBigDrink,
     colorPickCache,
+    minSpBySlot = [0, 0, 0],
   }) {
     const daSlot = slotAttrs.indexOf(2);
     const blueExtraMust = new Set();
@@ -896,6 +897,9 @@
       blueExtraMust.add(bigDrinkCard.id);
     }
     if (slotCounts[daSlot] < blueExtraMust.size) return [];
+    for (let s = 0; s < 3; s += 1) {
+      if (slotCounts[s] < (minSpBySlot[s] || 0)) return [];
+    }
 
     const borrowAttrChoices = [null];
     for (let s = 0; s < 3; s += 1) {
@@ -915,9 +919,10 @@
         for (let sIdx = 0; sIdx < 3; sIdx += 1) {
           const cnt = slotCounts[sIdx];
           const attr = slotAttrs[sIdx];
+          const minSp = minSpBySlot[sIdx] || 0;
           const exMust = attr === 2 ? blueExtraMust : new Set();
           const exKey = exMust.size ? Array.from(exMust).sort((a, b) => a - b).join(',') : '';
-          const ckey = `${sIdx}:${cnt}:${bAttr === attr ? 1 : 0}:${exKey}:${blues[sIdx]}`;
+          const ckey = `${sIdx}:${cnt}:${minSp}:${bAttr === attr ? 1 : 0}:${exKey}:${blues[sIdx]}`;
 
           let picks;
           if (colorPickCache.has(ckey)) {
@@ -926,7 +931,7 @@
             picks = pickBestColorAtBlue({
               pool: byAttrPool[attr],
               need: cnt,
-              minSp: 0,
+              minSp,
               allowBorrow: bAttr === attr,
               extraMustIds: exMust,
               blueApprox: blues[sIdx],
@@ -1069,6 +1074,9 @@
     const customSummary = options.customSummary || '';
     const calcItem = options.calcItem !== undefined ? Boolean(options.calcItem) : true;
     const calcSeika = Boolean(options.calcSeika);
+    const primaryMinSp = [1, 2, 3].includes(Number(options.primaryMinSp)) ? Number(options.primaryMinSp) : 0;
+    const spSummaryTag = primaryMinSp > 0 ? `主练属性≥${primaryMinSp}SP` : '';
+    const effectiveCustomSummary = [customSummary, spSummaryTag].filter(Boolean).join(' · ');
 
     const realStats = getIdolRealStats(idol);
     const slotAttrs = idolAttrOrder(realStats);
@@ -1140,6 +1148,19 @@
     for (const act of STRICT_ACTION_COUNTS) {
       const actLabel = `${act.consult}相谈/${act.supply}支给/${act.outing}外出/${act.special}特指`;
       for (let sp1Count = 8; sp1Count >= 0; sp1Count -= 1) {
+        const sp2Count = 8 - sp1Count;
+        // 主训练属性判定：4/4 平分时一属或二属任一满足 >= primaryMinSp 即可
+        const minSpPatterns =
+          primaryMinSp === 0
+            ? [[0, 0, 0]]
+            : sp1Count > sp2Count
+              ? [[primaryMinSp, 0, 0]]
+              : sp2Count > sp1Count
+                ? [[0, primaryMinSp, 0]]
+                : [
+                    [primaryMinSp, 0, 0],
+                    [0, primaryMinSp, 0],
+                  ];
         const spVariants = UNIQUE_SP_SEQS_BY_COUNT[sp1Count];
         const repSeq = spVariants[0].seq;
         let daSpCount = 0;
@@ -1192,19 +1213,37 @@
           const colorPickCache = new Map();
 
           for (const [ratioName, slotCounts] of DECK_RATIOS) {
-            const candDecks = generateCandidateDecksForRatio({
-              slotAttrs,
-              ratioName,
-              slotCounts,
-              byAttrPool,
-              miniCard,
-              trifoldCard,
-              bigDrinkCard,
-              forceMiniDrink: dm.forceMini,
-              forceTrifoldDrink: dm.forceTri,
-              forceBigDrink: dm.forceBig,
-              colorPickCache,
-            });
+            const runRatioWithMinSp = (minSpBySlot) =>
+              generateCandidateDecksForRatio({
+                slotAttrs,
+                ratioName,
+                slotCounts,
+                byAttrPool,
+                miniCard,
+                trifoldCard,
+                bigDrinkCard,
+                forceMiniDrink: dm.forceMini,
+                forceTrifoldDrink: dm.forceTri,
+                forceBigDrink: dm.forceBig,
+                colorPickCache,
+                minSpBySlot,
+              });
+            let candDecks;
+            if (minSpPatterns.length === 1) {
+              candDecks = runRatioWithMinSp(minSpPatterns[0]);
+            } else {
+              const mergedByKey = new Map();
+              for (const pattern of minSpPatterns) {
+                for (const d of runRatioWithMinSp(pattern)) {
+                  const deckKey = d.cards
+                    .map((it) => `${it.slot}:${it.id}:${it.borrowed ? 1 : 0}`)
+                    .sort()
+                    .join('|');
+                  if (!mergedByKey.has(deckKey)) mergedByKey.set(deckKey, d);
+                }
+              }
+              candDecks = Array.from(mergedByKey.values());
+            }
 
             for (const deck of candDecks) {
               if (!dm.forceMini && deck.cards.some((c) => c.isMiniDrink)) continue;
@@ -1307,6 +1346,12 @@
     }
 
     if (!bestRec) {
+      if (primaryMinSp > 0) {
+        return {
+          ok: false,
+          error: `当前绑定的支援卡不足以满足「主练属性至少 ${primaryMinSp} 张 SP 卡」的 6 卡配队要求，请降低 SP 限制（如改用 ${primaryMinSp > 1 ? `${primaryMinSp - 1}sp 或` : ''}不加 sp 参数）后重试。`,
+        };
+      }
       return {
         ok: false,
         error: '当前绑定的支援卡数量不足，无法组成 6 卡配队（至少需持有 5 张同流派/通用可用支援卡）。',
@@ -1329,9 +1374,10 @@
       ok: true,
       result: {
         ...bestRec,
+        primaryMinSp,
         memPct: memPct.slice(),
         memFlat: memFlat.slice(),
-        customSummary,
+        customSummary: effectiveCustomSummary,
         cards: sortedCards,
       },
     };

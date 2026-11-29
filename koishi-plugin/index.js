@@ -110,7 +110,7 @@ const usage = `
 - \`绑定 <短码或Base64>\`：绑定或更新个人角色/支援卡 BOX（可从 \`webUrl\` 网页导出，如 \`绑定 g12345678\`）
 - \`查box\` / \`晒box\`：生成个人持卡统计与离线拼图（仅支持查自己，支持 \`支援卡\` / \`P卡\` / 角色名筛选，如 \`查box 筱泽广\`）
 - \`解绑box\`：清除已绑定的 BOX 存档
-- \`hif配卡 <P卡名/角色+流派> [hp1_参数码]\`：基于已绑定 BOX 计算最优 HIF 6 卡推荐并出图（如 \`hif配卡 香名江\`、\`hif配卡 莉波 感性\`）
+- \`hif配卡 <P卡名/角色+流派> [1sp|2sp|3sp] [hp1_参数码]\`：基于已绑定 BOX 计算最优 HIF 6 卡推荐并出图（如 \`hif配卡 香名江\`、\`hif配卡 莉波 感性 2sp\`）
 - \`黑话\` / \`黑话表\`：查看《学园偶像大师》S 卡昵称与黑话对照长图（群聊按群共享冷却）
 - **管理员热更新指令**：\`@机器人 更新支援卡表\`（默认读取 \`<dataDir>/support_cards.xlsx\`，自动同步上游卡池目录、内存验算并免重启热重载 HIF 公式引擎，按需使用 Puppeteer 重绘黑话对照表；非管理员触发严格静默忽略）
 
@@ -379,6 +379,49 @@ function parseHifDeckCommand(plainText) {
   return { rawArg: String(m[1] || '').trim() };
 }
 
+/**
+ * 从 hif配卡 参数中提取可选的 SP 卡下限（1sp / 2sp / 3sp，大小写不敏感）
+ */
+function extractHifSpOption(rawQuery) {
+  const text = String(rawQuery || '').trim();
+  if (!text) return { ok: true, primaryMinSp: 0, remainQuery: '' };
+
+  const tokens = text.split(/\s+/).filter(Boolean);
+  const remainTokens = [];
+  let primaryMinSp = 0;
+
+  for (const tok of tokens) {
+    const normalized = tok.replace(/[\uFF01-\uFF5E]/g, (ch) =>
+      String.fromCharCode(ch.charCodeAt(0) - 0xfee0)
+    );
+    const m = /^(\d+)sp$/i.exec(normalized);
+    if (!m) {
+      remainTokens.push(tok);
+      continue;
+    }
+    const n = Number(m[1]);
+    if (n < 1 || n > 3) {
+      return {
+        ok: false,
+        error: `SP 卡下限仅支持 1sp / 2sp / 3sp（你输入了 ${truncateText(tok, 16)}）。`,
+      };
+    }
+    if (primaryMinSp > 0 && primaryMinSp !== n) {
+      return {
+        ok: false,
+        error: `请勿同时指定多个不同的 SP 卡下限（${primaryMinSp}sp 与 ${n}sp）。`,
+      };
+    }
+    primaryMinSp = n;
+  }
+
+  return {
+    ok: true,
+    primaryMinSp,
+    remainQuery: remainTokens.join(' '),
+  };
+}
+
 function parseSlangCommand(plainText) {
   return /^(?:黑话|黑话表)$/i.test(String(plainText || '').trim());
 }
@@ -507,7 +550,7 @@ function buildFullSupportBoxLbs(supportCatalog, supportMap) {
 
 function formatHifResolveError(resolved, botName) {
   if (!resolved || resolved.reason === 'empty') {
-    return `请附上 P 卡名称或「角色名 + 流派」，例如：@${botName} hif配卡 姬崎莉波 ガラクタロード`;
+    return `请附上 P 卡名称或「角色名 + 流派」，例如：@${botName} hif配卡 姬崎莉波 ガラクタロード（可附带 1sp / 2sp / 3sp 限定主练属性最少 SP 卡张数）`;
   }
   if (resolved.reason === 'need_plan_or_card') {
     const example = resolved.sampleCardName || '感性';
@@ -533,7 +576,7 @@ function buildHelpMessage(config, catalog) {
     `3. @${bot} 查box / 晒box — 生成自己的持卡统计与拼图（30 秒后自动撤回）`,
     `4. @${bot} 查box 支援卡 / P卡 / 筱泽广 — 按分类或偶像查看自己的 BOX（仅支持查自己）`,
     `5. @${bot} 解绑box — 清除已绑定的数据`,
-    `6. @${bot} hif配卡 <P卡名/角色+流派> [hp1_参数码] — 根据已绑定的 BOX 生成最优 6 配卡拼图`,
+    `6. @${bot} hif配卡 <P卡名/角色+流派> [1sp|2sp|3sp] [hp1_参数码] — 根据已绑定的 BOX 生成最优 6 配卡拼图`,
     `7. @${bot} 黑话 / 黑话表 — 获取 S 卡社区黑话对照长图（群共享 2 分钟冷却）`,
     '',
     `当前收录：支援卡 ${catalog.support.length} 张 · P卡与皮肤 ${catalog.cidol.length} 项`,
@@ -1360,7 +1403,11 @@ function apply(ctx, config) {
       if (!extractedParams.ok) {
         return textReply(`参数代码有误：${truncateText(extractedParams.error, 80)}`);
       }
-      if (!extractedParams.remainQuery) {
+      const extractedSp = extractHifSpOption(extractedParams.remainQuery);
+      if (!extractedSp.ok) {
+        return textReply(extractedSp.error);
+      }
+      if (!extractedSp.remainQuery) {
         return textReply(formatHifResolveError({ reason: 'empty' }, botName));
       }
 
@@ -1387,7 +1434,7 @@ function apply(ctx, config) {
       const cidolSet = decCid.ok ? decCid.set : {};
 
       const resolved = HifPlanner.resolveIdolForHif(
-        extractedParams.remainQuery,
+        extractedSp.remainQuery,
         catalog,
         cidolSet,
         CHAR_ALIASES
@@ -1416,7 +1463,11 @@ function apply(ctx, config) {
       }
 
       const boxLbs = buildFullSupportBoxLbs(catalog.support, decSup.map);
-      const solveOptions = extractedParams.hasParams ? extractedParams.decoded.solveOptions : {};
+      const baseSolveOptions = extractedParams.hasParams ? extractedParams.decoded.solveOptions : {};
+      const solveOptions =
+        extractedSp.primaryMinSp > 0
+          ? { ...baseSolveOptions, primaryMinSp: extractedSp.primaryMinSp }
+          : baseSolveOptions;
       let solved;
       try {
         solved = HifPlanner.solveBestHifDeck(resolved.idol, boxLbs, hifEngine, catalog.supportByKey, solveOptions);
@@ -1454,9 +1505,10 @@ function apply(ctx, config) {
       }
 
       logger.info(
-        '[%s] HIF配卡完成 idol=%s rating=%d size=%d bytes (q=%d, scale=%s)',
+        '[%s] HIF配卡完成 idol=%s sp=%d rating=%d size=%d bytes (q=%d, scale=%s)',
         userKey,
         resolved.idol.key,
+        solved.result.primaryMinSp || 0,
         solved.result.rating.finalRating,
         rendered.buffer.length,
         rendered.quality,
@@ -1487,6 +1539,7 @@ module.exports = {
   parseQueryArgs,
   parseBindCommand,
   parseHifDeckCommand,
+  extractHifSpOption,
   parseSlangCommand,
   parseUpdateCardsCommand,
   resolveSafeXlsxPath,
