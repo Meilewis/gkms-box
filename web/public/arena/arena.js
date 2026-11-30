@@ -17,7 +17,7 @@ import {
   pctFmt,
 } from './arena-i18n.js?v=20261201-v5';
 import { createModals } from './arena-modals.js?v=20261201-v5';
-import { createResultsView } from './arena-results.js?v=20261201-v5';
+import { createResultsView } from './arena-results.js?v=20261201-v6';
 
 const $ = (id) => document.getElementById(id);
 const {

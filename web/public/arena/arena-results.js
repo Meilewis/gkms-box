@@ -80,55 +80,95 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
     host.replaceChildren();
     const { snapshot, graph } = sim;
     const { result } = snapshot;
+    const graphScores = graph?.graphData?.[S.score] || graph?.graphData?.score || [];
+    const graphStamina = graph?.graphData?.[S.stamina] || graph?.graphData?.stamina || [];
+    const graphGenki = graph?.graphData?.[S.genki] || graph?.graphData?.genki || [];
+    const hasCurve = Array.isArray(graphScores) && graphScores.length > 1;
+    if (activeChart === 'curve' && !hasCurve) activeChart = 'hist';
 
     const tabs = el('div', '', 'filter-group');
     for (const [k, lb] of [['hist', '分数分布'], ['curve', '回合均值曲线']]) {
       const btn = el('button', lb, 'filter-chip' + (activeChart === k ? ' active' : ''));
       btn.type = 'button';
-      btn.disabled = k === 'curve' && !graph?.graphData?.score?.length;
+      btn.disabled = k === 'curve' && !hasCurve;
+      if (btn.disabled) btn.title = '短码还原结果不含逐回合曲线，重新点击「开始模拟」后即可查看';
       btn.onclick = () => { activeChart = k; renderChartArea(sim); };
       tabs.append(btn);
     }
     host.append(tabs);
 
-    if (activeChart === 'curve' && graph?.graphData?.score?.length) {
-      const scores = graph.graphData.score;
-      const stamina = graph.graphData.stamina || [];
+    if (activeChart === 'curve' && hasCurve) {
+      const scores = graphScores;
+      const stamina = graphStamina;
+      const genki = graphGenki;
       const n = scores.length;
       const maxS = Math.max(1, ...scores);
       const w = 520;
-      const h = 132;
-      const pad = 16;
-      const pts = scores.map((v, i) => {
-        const x = pad + (n > 1 ? (i / (n - 1)) * (w - pad * 2) : (w - pad * 2) / 2);
-        const y = h - pad - (v / maxS) * (h - pad * 2);
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      }).join(' ');
+      const h = 140;
+      const padX = 18;
+      const padY = 16;
+      const coord = (v, i) => [
+        padX + (n > 1 ? (i / (n - 1)) * (w - padX * 2) : (w - padX * 2) / 2),
+        h - padY - (v / maxS) * (h - padY * 2),
+      ];
+      const coords = scores.map((v, i) => coord(v, i));
+      const pts = coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+      const areaPts = `${coords[0][0].toFixed(1)},${(h - padY).toFixed(1)} ${pts} ${coords[n - 1][0].toFixed(1)},${(h - padY).toFixed(1)}`;
       const svgNS = 'http://www.w3.org/2000/svg';
       const svg = document.createElementNS(svgNS, 'svg');
       svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
       svg.setAttribute('class', 'curve-svg');
+
+      // 参考水平网格线
+      for (const ratio of [0.25, 0.5, 0.75, 1]) {
+        const y = h - padY - ratio * (h - padY * 2);
+        const line = document.createElementNS(svgNS, 'line');
+        line.setAttribute('x1', String(padX));
+        line.setAttribute('x2', String(w - padX));
+        line.setAttribute('y1', y.toFixed(1));
+        line.setAttribute('y2', y.toFixed(1));
+        line.setAttribute('stroke', 'rgba(148, 173, 206, 0.14)');
+        line.setAttribute('stroke-dasharray', '3 4');
+        svg.append(line);
+      }
+
+      const area = document.createElementNS(svgNS, 'polygon');
+      area.setAttribute('fill', 'rgba(124, 196, 250, 0.12)');
+      area.setAttribute('points', areaPts);
+      svg.append(area);
+
       const poly = document.createElementNS(svgNS, 'polyline');
       poly.setAttribute('fill', 'none');
       poly.setAttribute('stroke', '#7cc4fa');
       poly.setAttribute('stroke-width', '2.5');
+      poly.setAttribute('stroke-linejoin', 'round');
+      poly.setAttribute('stroke-linecap', 'round');
       poly.setAttribute('points', pts);
       svg.append(poly);
+
       scores.forEach((v, i) => {
-        const x = pad + (n > 1 ? (i / (n - 1)) * (w - pad * 2) : (w - pad * 2) / 2);
-        const y = h - pad - (v / maxS) * (h - pad * 2);
+        const [x, y] = coords[i];
         const c = document.createElementNS(svgNS, 'circle');
         c.setAttribute('cx', x.toFixed(1));
         c.setAttribute('cy', y.toFixed(1));
-        c.setAttribute('r', '3');
+        c.setAttribute('r', i === n - 1 ? '4' : '3');
         c.setAttribute('fill', '#f4b942');
         const t = document.createElementNS(svgNS, 'title');
+        const turnLabel = i === 0 ? '开局' : `第 ${i} 回合`;
         const stText = stamina[i] != null ? ` · 体力 ${Math.round(stamina[i])}` : '';
-        t.textContent = `第 ${i + 1} 回合：均分 ${numFmt.format(Math.round(v))}${stText}`;
+        const gkText = genki[i] != null && genki[i] > 0 ? ` · 元气 ${Math.round(genki[i])}` : '';
+        t.textContent = `${turnLabel}：均分 ${numFmt.format(Math.round(v))}${stText}${gkText}`;
         c.append(t);
         svg.append(c);
       });
-      host.append(svg, el('div', `共 ${n} 回合 · 终局均值 ${numFmt.format(Math.round(scores[n - 1]))}`, 'range'));
+      const turnsTotal = Math.max(1, n - 1);
+      const endSt = stamina[n - 1] != null ? ` · 终局体力 ${Math.round(stamina[n - 1])}` : '';
+      const range = el('div', '', 'range');
+      range.append(
+        el('span', `开局 → 第 ${turnsTotal} 回合（悬停圆点查看各回合均分与体力）`),
+        el('span', `终局均分 ${numFmt.format(Math.round(scores[n - 1]))}${endSt}`)
+      );
+      host.append(svg, range);
       return;
     }
 
