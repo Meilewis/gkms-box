@@ -1,3 +1,5 @@
+import { stageEnvironments } from './stage-environments.js?v=stage-1';
+
 const $ = (id) => document.getElementById(id);
 const catalog = await fetch('./catalog.json').then(res => res.json());
 const { stages, cards, items } = catalog;
@@ -46,6 +48,29 @@ function iconFor(group, item) {
   };
   return icon;
 }
+function renderStageEnvironment(stage) {
+  const target = $('stageEnvironment');
+  const environment = stageEnvironments[stage.id];
+  const attributes = ['Vo', 'Da', 'Vi'];
+  const weights = String(stage.criteria).split(',').map(Number);
+  const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
+  const row = element('div', '', 'stage-attributes');
+  attributes.forEach((label, i) => {
+    const turns = environment ? ' · ' + environment.turns[i] + ' 回合' : '';
+    row.append(element('span', label + ' ' + percent.format(weights[i]) + turns, label.toLowerCase()));
+  });
+  target.replaceChildren(row);
+  if (!environment) {
+    target.append(element('p', '该舞台暂无场地词条说明。', 'sub'));
+    return;
+  }
+  const total = environment.turns.reduce((sum, n) => sum + n, 0);
+  target.append(element('p', '共 ' + total + ' 回合 · 首回合 ' + environment.first, 'stage-turns'));
+  const effects = element('ul', '', 'stage-effects');
+  effects.replaceChildren(...environment.effects.map(effect => element('li', effect)));
+  target.append(effects);
+}
+
 function renderEditor() {
   const stage = selectedStage();
   $('plan').textContent = plans[stage.plan] || stage.plan;
@@ -54,6 +79,7 @@ function renderEditor() {
     bar.style.flexGrow = Number(weight);
     return bar;
   }));
+  renderStageEnvironment(stage);
   const count = slots.flat().filter(Boolean).length;
   $('idol').textContent = count + ' 个已选';
   $('slots').replaceChildren();

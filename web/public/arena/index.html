@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>竞技场模拟 · GKMS Box</title>
-  <link rel="stylesheet" href="./arena.css">
-  <script type="module" src="./arena.js"></script>
+  <link rel="stylesheet" href="./arena.css?v=stage-1">
+  <script type="module" src="./arena.js?v=stage-1"></script>
 </head>
 <body>
   <header class="top"><div class="shell top-inner"><b class="brand"><span>◇</span> GKMS BOX</b><a class="button secondary" href="../">返回 BOX</a></div></header>
@@ -17,6 +17,10 @@
           <div class="heading"><h2>舞台设置</h2><span id="plan" class="tag"></span></div>
           <label class="stage-select">赛季与舞台<select id="stage"></select></label>
           <div class="criteria" id="criteria" aria-hidden="true"></div>
+          <details class="stage-environment" open>
+            <summary>场地环境</summary>
+            <div id="stageEnvironment"></div>
+          </details>
           <div class="stats">
             <label class="vo">声乐 Vo<input type="number" min="0" max="99999" value="2700" required></label>
             <label class="da">舞蹈 Da<input type="number" min="0" max="99999" value="800" required></label>

@@ -10,3 +10,16 @@ dialog{width:min(720px,calc(100% - 28px));max-height:85vh;border:1px solid var(-
 @media(max-width:830px){.layout{grid-template-columns:1fr}.shell{width:min(650px,calc(100% - 24px))}}@media(max-width:490px){.intro{align-items:start;flex-direction:column;margin:18px 0 12px}.editor section,.result-panel,.import-panel{padding:12px}.stats{grid-template-columns:repeat(3,minmax(0,1fr))}.slot{font-size:10px;padding:3px}.slots{gap:3px}}
 .slot{min-height:90px}.slot img,#choices img{display:block;width:min(56px,100%);aspect-ratio:1;object-fit:contain;margin:0 auto 4px;border-radius:7px}#choices img{width:43px}#choices button{overflow-wrap:anywhere;font-size:12px}
 .share-box p{flex-basis:100%;margin:0}
+
+.stage-environment {
+  margin: 10px 0 13px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #121a25;
+}
+.stage-environment summary { cursor: pointer; font-size: 13px; font-weight: 700; }
+.stage-attributes { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 8px; font-size: 12px; }
+.stage-turns { margin: 5px 0; color: var(--muted); font-size: 12px; }
+.stage-effects { margin: 5px 0 0; padding-inline-start: 19px; font-size: 13px; }
+.stage-effects li + li { margin-top: 4px; }
