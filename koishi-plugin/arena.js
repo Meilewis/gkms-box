@@ -79,7 +79,7 @@ async function resultHtml(snapshot, code, escape) {
     strong{font-size:32px;color:#b6dbff}.hist{display:grid;grid-template-columns:repeat(12,1fr);align-items:end;gap:8px;height:110px;margin:12px 0 0;border-bottom:1px solid #7490af}
     i{display:block;background:#88c4ff;border-radius:4px 4px 0 0}.deck{display:flex;gap:7px}.card{display:flex;min-width:0;flex:0 1 20%;align-items:center;gap:5px;padding:6px;background:#182334;border-radius:8px;overflow-wrap:anywhere;font-size:13px}
     img{width:40px;height:40px;flex:none;object-fit:contain}footer{margin-top:17px;font-size:14px;color:#afc6e1}
-  </style><main><h1>GKMS BOX · 竞技场模拟</h1><p>${stageName(stage)} · ${format(result.runs)} 次</p>
+  </style><main id="canvas-root"><h1>GKMS BOX · 竞技场模拟</h1><p>${stageName(stage)} · ${format(result.runs)} 次</p>
   <div class="scores"><div>平均分<br><strong>${format(result.mean)}</strong></div><div>中位数<br><strong>${format(result.median)}</strong></div></div>
   <div class="hist">${bins}</div><p>${format(result.min)} ～ ${format(result.max)} 分</p>
   <p>Vo ${vo}　Da ${da}　Vi ${vi}　体力 ${stamina}　支援 +${format(Math.round(loadout.supportBonus * 1000) / 10)}%</p>
@@ -168,7 +168,7 @@ function installArena(ctx, config, { canTriggerInSession, isAdminSession, textRe
         });
         if (!rendered?.buffer || rendered.oversized) return textReply('结果图暂时无法生成。');
         const link = web + '/arena/?code=' + value;
-        return imageReply(rendered.buffer, link);
+        return imageReply(Buffer.from(rendered.buffer), link);
       } finally {
         inFlight--;
       }

@@ -101,6 +101,7 @@ test('Bot 管理员写入与移除，群友只读，群隔离，出图使用模�
   shortCodeExists = false;
   assert.equal(await send('竞技场出图 ' + code), 'https://box.example/arena/?code=' + code);
   assert.match(rendered, /&lt;道具&gt;/);
+  assert.match(rendered, /<main id="canvas-root">/);
   assert.match(rendered, /data:image\/webp;base64,/);
   assert.match(rendered, /平均分<br><strong>106/);
   assert.match(await send('竞技场推荐移除 ' + code, { admin: true }), /已移除/);
