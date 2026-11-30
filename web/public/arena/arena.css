@@ -1058,12 +1058,400 @@ progress {
 
 .curve-svg {
   width: 100%;
-  height: 136px;
+  height: auto;
+  aspect-ratio: 520 / 136;
   background: var(--surface-inset);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-md);
   margin-top: 10px;
   display: block;
+}
+
+.multi-curve-svg {
+  aspect-ratio: 540 / 210;
+}
+
+.box-svg {
+  aspect-ratio: 520 / 114;
+}
+
+.curve-metrics-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.metric-chip {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: var(--radius-pill);
+  background: var(--surface-inset);
+  color: var(--text-muted);
+  border: 1px solid var(--border-hairline);
+  box-shadow: none;
+  gap: 6px;
+}
+
+.metric-chip:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--text-main);
+  transform: none;
+}
+
+.metric-chip.active {
+  background: color-mix(in srgb, var(--metric-color, var(--accent-cool)) 16%, var(--surface-2));
+  border-color: color-mix(in srgb, var(--metric-color, var(--accent-cool)) 62%, transparent);
+  color: var(--text-main);
+}
+
+.metric-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--metric-color, var(--accent-cool));
+  flex-shrink: 0;
+}
+
+.curve-readout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 8px;
+  padding: 8px 12px;
+  background: var(--surface-inset);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  font-size: 12px;
+}
+
+.curve-readout-turn {
+  color: var(--accent-signal);
+  font-size: 12px;
+  padding-right: 4px;
+}
+
+.curve-readout-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-secondary);
+}
+
+.curve-readout-item b {
+  color: var(--text-main);
+  font-weight: 700;
+}
+
+.box-quantiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.box-q-item {
+  background: var(--surface-inset);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+  text-align: center;
+}
+
+.box-q-item span {
+  display: block;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.box-q-item strong {
+  font-size: 13px;
+  color: var(--text-main);
+}
+
+/* ---------------- 历史记录 & 已保存卡组库 ---------------- */
+dialog.deck-lib-dialog {
+  width: min(760px, calc(100vw - 24px));
+  max-width: calc(100vw - 16px);
+}
+
+.deck-lib-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.lib-mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lib-filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.lib-filters select {
+  width: 100%;
+  min-height: 38px;
+  font-size: 12.5px;
+}
+
+.lib-banner {
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--accent-signal-bg);
+  border: 1px solid var(--accent-signal-border);
+  color: var(--accent-signal);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.lib-empty {
+  padding: 20px 14px;
+  text-align: center;
+  background: var(--surface-inset);
+  border-radius: var(--radius-md);
+  margin: 4px 0;
+}
+
+.lib-axis-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  padding: 0 12px;
+}
+
+.lib-axis-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-muted);
+  gap: 4px;
+}
+
+.lib-card {
+  gap: 8px;
+  transition: border-color var(--dur-micro) var(--ease-spring), background-color var(--dur-micro) var(--ease-spring);
+}
+
+.lib-card:hover {
+  border-color: var(--border-subtle);
+}
+
+.lib-card-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 10px 12px;
+  align-items: center;
+}
+
+.lib-card-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lib-expand-btn {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  flex-shrink: 0;
+  font-size: 12px;
+  border-radius: var(--radius-sm);
+}
+
+.lib-avatar {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface-2);
+  border: 1px solid var(--border-hairline);
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.lib-avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.lib-avatar-fallback {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.lib-avatar-fallback.plan-sense { color: var(--sense); }
+.lib-avatar-fallback.plan-logic { color: var(--logic); }
+.lib-avatar-fallback.plan-anomaly { color: var(--anomaly); }
+.lib-avatar-fallback.plan-free { color: var(--common); }
+
+.lib-meta-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.lib-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lib-title {
+  font-size: 13.5px;
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lib-time {
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.lib-sub {
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lib-card-plot {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.lib-box-svg {
+  width: 100%;
+  height: 28px;
+  display: block;
+}
+
+.lib-untested {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.lib-card-ops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lib-card-ops .is-fav {
+  color: var(--accent-signal);
+  border-color: var(--accent-signal-border);
+}
+
+.lib-rename-form {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.lib-rename-form input {
+  flex: 1 1 120px;
+  padding: 4px 8px;
+  min-height: 30px;
+  font-size: 12px;
+}
+
+.lib-detail {
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  animation: arenaFadeSlide var(--dur-micro) var(--ease-enter) both;
+}
+
+.lib-detail-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.lib-score-line {
+  margin: 0;
+  font-size: 11.5px;
+}
+
+.lib-card-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.lib-card-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-hairline);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.lib-card-pill.has-beans {
+  border-color: var(--accent-signal-border);
+  color: var(--accent-signal);
+}
+
+.lib-card-pill img {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  border-radius: 3px;
+}
+
+.lib-backup {
+  margin-top: 4px;
+}
+
+.lib-backup-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.lib-backup-body p {
+  margin: 0;
 }
 
 .range {
@@ -1400,7 +1788,8 @@ progress {
 
 /* ---------------- 原生 <dialog> 浮层与物理进退场 ---------------- */
 dialog {
-  width: min(860px, calc(100% - 24px));
+  width: min(860px, calc(100vw - 24px));
+  max-width: calc(100vw - 16px);
   max-height: 88vh;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-xl);
@@ -1952,8 +2341,10 @@ footer a:hover {
   .stage-dropdown-menu {
     padding: 10px;
   }
-  dialog {
-    width: calc(100% - 16px);
+  dialog,
+  dialog.deck-lib-dialog {
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
     padding: 14px;
     border-radius: var(--radius-lg);
   }
@@ -1968,5 +2359,24 @@ footer a:hover {
     min-height: 40px;
     font-size: 13px;
     padding: 6px 10px;
+  }
+  .box-quantiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .lib-filters {
+    grid-template-columns: 1fr;
+  }
+  .lib-axis-row {
+    grid-template-columns: 1fr;
+    gap: 2px;
+    padding: 0 4px;
+  }
+  .lib-card-main {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .top-actions .mini-btn {
+    padding: 5px 10px;
+    font-size: 11.5px;
   }
 }

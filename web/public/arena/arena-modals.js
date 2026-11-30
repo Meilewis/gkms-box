@@ -14,7 +14,7 @@ import {
   formatStageTitle,
   iconImg,
   pctFmt,
-} from './arena-i18n.js?v=20261201-v5';
+} from './arena-i18n.js?v=20261201-v7';
 
 const TRUE_END_SCENARIOS = [
   ['hajime', '初'],
@@ -1019,12 +1019,15 @@ export function createModals(Core, previewStages) {
 
   // 绑定全部原生 <dialog> 的统一直连关闭、遮罩点击与 Esc 退场
   const imageDialog = document.getElementById('imageDialog');
-  [pickerDialog, staminaDialog, manualDialog, imageDialog].forEach(wireDialog);
+  const deckLibDialog = document.getElementById('deckLibDialog');
+  [pickerDialog, staminaDialog, manualDialog, imageDialog, deckLibDialog].forEach(wireDialog);
   document.getElementById('closePicker').onclick = () => closeDialog(pickerDialog);
   document.getElementById('closeStamina').onclick = () => closeDialog(staminaDialog);
   document.getElementById('closeManualModal').onclick = () => closeDialog(manualDialog);
   const closeImageBtn = document.getElementById('closeImage');
   if (closeImageBtn) closeImageBtn.onclick = () => closeDialog(imageDialog);
+  const closeDeckLibBtn = document.getElementById('closeDeckLib');
+  if (closeDeckLibBtn) closeDeckLibBtn.onclick = () => closeDialog(deckLibDialog);
 
   return {
     openDialog,

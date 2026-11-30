@@ -1,6 +1,6 @@
 // 竞技场模拟器简体中文术语、图标与通用工具函数
 
-export const ASSET_VER = '20261201-v5';
+export const ASSET_VER = '20261201-v7';
 export const MAX_BEANS = 3;
 export const numFmt = new Intl.NumberFormat('zh-CN');
 export const pctFmt = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });

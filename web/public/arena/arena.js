@@ -1,5 +1,5 @@
 import * as Core from './core.bundle.js?v=20261130-v3';
-import { previewStages, stageEnvironments } from './stage-environments.js?v=20261201-v5';
+import { previewStages, stageEnvironments } from './stage-environments.js?v=20261201-v7';
 import {
   ASSET_VER,
   INDICATION_ZH,
@@ -15,9 +15,9 @@ import {
   iconImg,
   normalizeCustObject,
   pctFmt,
-} from './arena-i18n.js?v=20261201-v5';
-import { createModals } from './arena-modals.js?v=20261201-v5';
-import { createResultsView } from './arena-results.js?v=20261201-v6';
+} from './arena-i18n.js?v=20261201-v7';
+import { createModals } from './arena-modals.js?v=20261201-v7';
+import { createResultsView } from './arena-results.js?v=20261201-v7';
 
 const $ = (id) => document.getElementById(id);
 const {
@@ -264,6 +264,13 @@ function buildSnapshotForShare(sim) {
 }
 
 // 初始化弹窗与结果模块
+function updateDeckLibBadge(histCount, savedCount) {
+  const btn = $('openDeckLib');
+  if (!btn) return;
+  const total = (histCount || 0) + (savedCount || 0);
+  btn.textContent = total > 0 ? `历史 / 卡组库 (${savedCount ? savedCount + '存·' : ''}${histCount}历)` : '历史 / 卡组库';
+}
+
 const modals = createModals(Core, previewStages);
 const resultsView = createResultsView(Core, {
   onLoadHistoryItem(item) {
@@ -274,14 +281,21 @@ const resultsView = createResultsView(Core, {
     } else if (item.loadout) {
       applyLoadoutObj(item.loadout);
     }
-    $('status').textContent = `已载入历史编成：${item.name || item.stageTitle}`;
+    $('status').textContent = `已载入卡组：${item.name || item.stageTitle}`;
   },
   onApplyOptimizedParams([vo, da, vi]) {
     params = [vo, da, vi, params[3]];
     syncInputsFromState();
     renderAll();
   },
+  onLibraryChanged(histCount, savedCount) {
+    updateDeckLibBadge(histCount, savedCount);
+  },
 });
+{
+  const counts = resultsView.getLibraryCounts();
+  updateDeckLibBadge(counts.history, counts.saved);
+}
 
 function renderStageHeader(stage, config) {
   const planKey = ['sense', 'logic', 'anomaly'].includes(stage.plan) ? stage.plan : 'free';
@@ -979,6 +993,37 @@ $('clearAll').onclick = () => {
   renderAll();
 };
 $('example').onclick = loadExample;
+$('openDeckLib').onclick = () => {
+  const dlg = $('deckLibDialog');
+  const body = $('deckLibBody');
+  resultsView.renderDeckLibrary(body, {
+    sim: latestSim,
+    showBackup: true,
+    onAfterLoad: () => modals.closeDialog(dlg),
+  });
+  modals.openDialog(dlg);
+};
+$('saveDeckBtn').onclick = () => {
+  syncLinkState();
+  const stageObj = currentStageObj();
+  const fullLoadout = buildLoadoutObj();
+  const config = computeStageConfig();
+  resultsView.saveCurrentDeck({
+    stageObj,
+    fullLoadout,
+    linkLoadouts: stageObj.type === 'linkContest' ? linkLoadouts : null,
+    config,
+    latestSim,
+  });
+  $('status').textContent = '已将当前编成收藏至「历史 / 卡组库 → 已保存」，随时可一键载入。';
+  if ($('deckLibDialog')?.open) {
+    resultsView.renderDeckLibrary($('deckLibBody'), {
+      sim: latestSim,
+      showBackup: true,
+      onAfterLoad: () => modals.closeDialog($('deckLibDialog')),
+    });
+  }
+};
 $('copyUrl').onclick = () => {
   syncLinkState();
   const rel = getSimulatorUrl(buildLoadoutObj(), linkLoadouts || []);

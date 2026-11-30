@@ -1,18 +1,129 @@
 import {
+  PLAN_LABELS,
   STAGE_FIELD_ZH,
   STANCE_ZH,
   TURN_TYPE_ZH,
   el,
   beanCountOf,
   beanDots,
+  formatStageShort,
   formatStageTitle,
   iconImg,
   loadCanvasIcon,
   numFmt,
-} from './arena-i18n.js?v=20261201-v5';
+} from './arena-i18n.js?v=20261201-v7';
 
 const HISTORY_STORAGE_KEY = 'gkms-box.arena.history.v1';
+const SAVED_STORAGE_KEY = 'gkms-box.arena.saved.v1';
 const MAX_HISTORY = 20;
+const MAX_SAVED = 100;
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+// 回合均值曲线全部可绘指标（对应 Core.S 中的数字枚举键）
+const CURVE_METRICS = [
+  { key: 'score', label: '分数', axis: 'right', color: '#60a5fa', area: 'rgba(96, 165, 250, 0.14)', plans: ['all'], digits: 0 },
+  { key: 'stamina', label: '体力', axis: 'left', color: '#4ade80', area: 'rgba(74, 222, 128, 0.12)', plans: ['all'], digits: 1 },
+  { key: 'genki', label: '元气', axis: 'left', color: '#22d3ee', area: 'rgba(34, 211, 238, 0.10)', plans: ['all'], digits: 1 },
+  { key: 'goodConditionTurns', label: '好调', axis: 'left', color: '#f472b6', area: 'rgba(244, 114, 182, 0.11)', plans: ['sense'], digits: 1 },
+  { key: 'concentration', label: '集中', axis: 'left', color: '#f4b942', area: 'rgba(244, 185, 66, 0.11)', plans: ['sense'], digits: 1 },
+  { key: 'goodImpressionTurns', label: '好印象', axis: 'left', color: '#f472b6', area: 'rgba(244, 114, 182, 0.11)', plans: ['logic'], digits: 1 },
+  { key: 'motivation', label: '干劲', axis: 'left', color: '#f4b942', area: 'rgba(244, 185, 66, 0.11)', plans: ['logic'], digits: 1 },
+  { key: 'prideTurns', label: 'Pride', axis: 'left', color: '#c084fc', area: 'rgba(192, 132, 252, 0.10)', plans: ['logic'], digits: 1 },
+  { key: 'cumulativeFullPowerCharge', label: '累计全力', axis: 'left', color: '#f4b942', area: 'rgba(244, 185, 66, 0.11)', plans: ['anomaly'], digits: 1 },
+  { key: 'fullPowerTimes', label: '全力次数', axis: 'left', color: '#c084fc', area: 'rgba(192, 132, 252, 0.11)', plans: ['anomaly'], digits: 2 },
+  { key: 'strengthTimes', label: '强气次数', axis: 'left', color: '#fb7185', area: 'rgba(251, 113, 133, 0.10)', plans: ['anomaly'], digits: 2 },
+  { key: 'preservationTimes', label: '温存次数', axis: 'left', color: '#818cf8', area: 'rgba(129, 140, 248, 0.10)', plans: ['anomaly'], digits: 2 },
+];
+
+function svgEl(tag, attrs = {}) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v !== undefined && v !== null) node.setAttribute(k, String(v));
+  }
+  return node;
+}
+
+function niceCeiling(maxVal) {
+  if (!Number.isFinite(maxVal) || maxVal <= 0) return 10;
+  const exp = Math.pow(10, Math.floor(Math.log10(maxVal)));
+  const norm = maxVal / exp;
+  let step;
+  if (norm <= 1.2) step = 1.2;
+  else if (norm <= 1.5) step = 1.5;
+  else if (norm <= 2) step = 2;
+  else if (norm <= 2.5) step = 2.5;
+  else if (norm <= 3) step = 3;
+  else if (norm <= 4) step = 4;
+  else if (norm <= 5) step = 5;
+  else if (norm <= 6) step = 6;
+  else if (norm <= 8) step = 8;
+  else step = 10;
+  return step * exp;
+}
+
+export function formatCompactScore(val) {
+  const n = Math.round(Number(val) || 0);
+  if (n === 0) return '0';
+  if (Math.abs(n) >= 10000) {
+    const w = n / 10000;
+    return (Math.abs(w) >= 100 || Number.isInteger(w) ? Math.round(w) : Math.round(w * 10) / 10) + '万';
+  }
+  return numFmt.format(n);
+}
+
+function formatMetricValue(val, digits = 1) {
+  const n = Number(val) || 0;
+  if (digits === 0) return numFmt.format(Math.round(n));
+  if (Math.abs(n - Math.round(n)) < 0.05) return String(Math.round(n));
+  return n.toFixed(digits);
+}
+
+function computeQuantiles(scores, fallbackResult) {
+  if (Array.isArray(scores) && scores.length) {
+    const sorted = [...scores].sort((a, b) => a - b);
+    const len = sorted.length;
+    const at = (p) => {
+      const idx = (len - 1) * p;
+      const lo = Math.floor(idx);
+      const hi = Math.ceil(idx);
+      return Math.round(sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo));
+    };
+    const mean = Math.round(sorted.reduce((a, b) => a + b, 0) / len);
+    return {
+      min: Math.round(sorted[0]),
+      q1: at(0.25),
+      median: at(0.5),
+      mean,
+      q3: at(0.75),
+      max: Math.round(sorted[len - 1]),
+      approx: false,
+    };
+  }
+  if (!fallbackResult) return null;
+  const min = Math.round(Number(fallbackResult.min) || 0);
+  const median = Math.round(Number(fallbackResult.median) || 0);
+  const mean = Math.round(Number(fallbackResult.mean) || 0);
+  const max = Math.round(Number(fallbackResult.max) || 0);
+  const q1 = fallbackResult.q1 != null ? Math.round(fallbackResult.q1) : Math.round((min + median) / 2);
+  const q3 = fallbackResult.q3 != null ? Math.round(fallbackResult.q3) : Math.round((median + max) / 2);
+  return { min, q1, median, mean, q3, max, approx: fallbackResult.q1 == null };
+}
+
+function formatRelativeTime(entry) {
+  const ms = Number(entry?.savedAtMs);
+  if (!Number.isFinite(ms) || ms <= 0) return entry?.savedAt || '';
+  const now = new Date();
+  const d = new Date(ms);
+  const diffMin = Math.floor((Date.now() - ms) / 60000);
+  if (diffMin < 1) return '刚刚';
+  if (diffMin < 60) return `${diffMin} 分钟前`;
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const hhmm = d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+  if (ms >= startOfToday) return `今天 ${hhmm}`;
+  if (ms >= startOfToday - 86400000) return `昨天 ${hhmm}`;
+  if (ms >= startOfToday - 2 * 86400000) return `前天 ${hhmm}`;
+  return `${d.getMonth() + 1}/${d.getDate()} ${hhmm}`;
+}
 
 export function loadHistory() {
   try {
@@ -30,8 +141,25 @@ export function saveHistory(list) {
   } catch {}
 }
 
-export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedParams }) {
+export function loadSavedDecks() {
+  try {
+    const raw = localStorage.getItem(SAVED_STORAGE_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list.slice(0, MAX_SAVED) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveSavedDecks(list) {
+  try {
+    localStorage.setItem(SAVED_STORAGE_KEY, JSON.stringify(list.slice(0, MAX_SAVED)));
+  } catch {}
+}
+
+export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedParams, onLibraryChanged }) {
   const {
+    Idols,
     PDrinks,
     PItems,
     SkillCards,
@@ -44,12 +172,26 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
     findOptimalParams,
   } = Core;
 
+  const idolById = new Map((Idols?.getAll?.() || []).map((i) => [i.id, i]));
+
   let activeTab = 'logs';
   let activeChart = 'hist';
   let activeRunKind = 'averageRun';
   let statSort = { by: 'score', dir: 'desc' };
-  let historyFilterStage = 'all';
   let currentSim = null;
+
+  // 多曲线选中指标与交互选定回合
+  let curveSimToken = null;
+  let activeCurveKeys = new Set();
+  let selectedCurveTurn = -1;
+
+  // 卡组库筛选与视图状态（弹窗与结果比较 Tab 共享）
+  let libMode = 'history'; // 'history' | 'saved'
+  let libFilterStage = 'all';
+  let libFilterPlan = 'all';
+  let libFilterIdol = 'all';
+  let expandedDeckIds = new Set();
+  let editingDeckId = null;
 
   const S_NAME_BY_INDEX = Object.fromEntries(Object.entries(S).map(([k, v]) => [v, k]));
 
@@ -75,19 +217,379 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
     return `${zh}: ${data.prev} → ${data.next}`;
   }
 
+  function getSeriesFromGraph(graph, key) {
+    const gd = graph?.graphData;
+    if (!gd) return null;
+    const idx = S[key];
+    const arr = (idx != null ? gd[idx] : null) || gd[key];
+    return Array.isArray(arr) && arr.length ? arr : null;
+  }
+
+  function getAvailableCurveMetrics(sim) {
+    const plan = sim?.config?.idol?.plan || sim?.stageObj?.plan || 'free';
+    const available = [];
+    for (const m of CURVE_METRICS) {
+      const series = getSeriesFromGraph(sim.graph, m.key);
+      if (!series || series.length < 2) continue;
+      const hasNonZero = series.some((v) => Math.abs(Number(v) || 0) > 1e-4);
+      const matchesPlan = m.plans.includes('all') || m.plans.includes(plan);
+      if (matchesPlan || hasNonZero) {
+        available.push({ ...m, series, hasNonZero, matchesPlan });
+      }
+    }
+    return available;
+  }
+
+  function initCurveDefaults(sim, available) {
+    const plan = sim?.config?.idol?.plan || sim?.stageObj?.plan || 'free';
+    const next = new Set(['score', 'stamina', 'genki']);
+    const planDefaults = {
+      sense: ['goodConditionTurns', 'concentration'],
+      logic: ['goodImpressionTurns', 'motivation'],
+      anomaly: ['cumulativeFullPowerCharge', 'fullPowerTimes'],
+    };
+    const preferred = planDefaults[plan] || [];
+    for (const k of preferred) {
+      if (available.some((m) => m.key === k)) next.add(k);
+    }
+    if (plan === 'free') {
+      let extra = 0;
+      for (const m of available) {
+        if (!next.has(m.key) && m.hasNonZero && extra < 2) {
+          next.add(m.key);
+          extra++;
+        }
+      }
+    }
+    activeCurveKeys = new Set([...next].filter((k) => available.some((m) => m.key === k)));
+    const scoreSeries = available.find((m) => m.key === 'score')?.series || available[0]?.series || [];
+    selectedCurveTurn = Math.max(0, scoreSeries.length - 1);
+  }
+
+  function renderBoxPlotChart(host, sim) {
+    const q = computeQuantiles(sim.scores, sim.snapshot?.result);
+    if (!q) {
+      host.append(el('p', '暂无分布数据。', 'sub'));
+      return;
+    }
+    const maxScale = niceCeiling(Math.max(10, q.max));
+    const w = 520;
+    const h = 114;
+    const padL = 22;
+    const padR = 22;
+    const plotW = w - padL - padR;
+    const yMid = 48;
+    const boxH = 26;
+    const xOf = (v) => padL + Math.max(0, Math.min(1, v / maxScale)) * plotW;
+
+    const svg = svgEl('svg', { viewBox: `0 0 ${w} ${h}`, class: 'curve-svg box-svg' });
+
+    // 4 等分竖向辅助网格与底部刻度
+    for (let i = 0; i <= 4; i++) {
+      const val = (maxScale * i) / 4;
+      const x = xOf(val);
+      svg.append(svgEl('line', {
+        x1: x.toFixed(1),
+        x2: x.toFixed(1),
+        y1: '18',
+        y2: '80',
+        stroke: 'rgba(148, 173, 206, 0.14)',
+        'stroke-dasharray': i === 0 ? undefined : '3 4',
+      }));
+      const txt = svgEl('text', {
+        x: x.toFixed(1),
+        y: '98',
+        'text-anchor': i === 0 ? 'start' : i === 4 ? 'end' : 'middle',
+        fill: '#8496b0',
+        'font-size': '11',
+      });
+      txt.textContent = formatCompactScore(val);
+      svg.append(txt);
+    }
+
+    const xMin = xOf(q.min);
+    const xQ1 = xOf(q.q1);
+    const xMed = xOf(q.median);
+    const xMean = xOf(q.mean);
+    const xQ3 = xOf(q.q3);
+    const xMax = xOf(q.max);
+
+    // 须线
+    svg.append(svgEl('line', { x1: xMin.toFixed(1), x2: xMax.toFixed(1), y1: yMid, y2: yMid, stroke: '#7cc4fa', 'stroke-width': '2' }));
+    svg.append(svgEl('line', { x1: xMin.toFixed(1), x2: xMin.toFixed(1), y1: yMid - 9, y2: yMid + 9, stroke: '#7cc4fa', 'stroke-width': '2' }));
+    svg.append(svgEl('line', { x1: xMax.toFixed(1), x2: xMax.toFixed(1), y1: yMid - 9, y2: yMid + 9, stroke: '#7cc4fa', 'stroke-width': '2' }));
+
+    // IQR 箱体（P25 ~ P75）
+    svg.append(svgEl('rect', {
+      x: xQ1.toFixed(1),
+      y: (yMid - boxH / 2).toFixed(1),
+      width: Math.max(4, xQ3 - xQ1).toFixed(1),
+      height: boxH,
+      rx: '5',
+      fill: 'rgba(56, 189, 248, 0.22)',
+      stroke: '#7cc4fa',
+      'stroke-width': '1.8',
+    }));
+
+    // 中位线
+    svg.append(svgEl('line', {
+      x1: xMed.toFixed(1),
+      x2: xMed.toFixed(1),
+      y1: (yMid - boxH / 2).toFixed(1),
+      y2: (yMid + boxH / 2).toFixed(1),
+      stroke: '#f4b942',
+      'stroke-width': '3',
+    }));
+
+    // 均分圆点
+    const dot = svgEl('circle', {
+      cx: xMean.toFixed(1),
+      cy: yMid,
+      r: '4.5',
+      fill: '#eef3fb',
+      stroke: '#38bdf8',
+      'stroke-width': '2',
+    });
+    const tip = svgEl('title');
+    tip.textContent = `最低 ${numFmt.format(q.min)} · P25 ${numFmt.format(q.q1)} · 中位 ${numFmt.format(q.median)} · 均分 ${numFmt.format(q.mean)} · P75 ${numFmt.format(q.q3)} · 最高 ${numFmt.format(q.max)}`;
+    dot.append(tip);
+    svg.append(dot);
+
+    const legend = el('div', '', 'box-quantiles');
+    const items = [
+      ['P25 (下四分位)', numFmt.format(q.q1)],
+      ['中位数 (黄线)', numFmt.format(q.median)],
+      ['平均分 (圆点)', numFmt.format(q.mean)],
+      ['P75 (上四分位)', numFmt.format(q.q3)],
+    ];
+    for (const [lb, val] of items) {
+      const box = el('div', '', 'box-q-item');
+      box.append(el('span', lb), el('strong', val, 'tnum'));
+      legend.append(box);
+    }
+    host.append(svg, legend);
+    if (q.approx) {
+      host.append(el('p', '短码结果未含原始单局分布，P25 / P75 为近似估算，重新模拟可获精确分位。', 'sub'));
+    }
+  }
+
+  function renderMultiCurveChart(host, sim, available) {
+    if (curveSimToken !== sim) {
+      curveSimToken = sim;
+      initCurveDefaults(sim, available);
+    }
+
+    // 1. 指标切换芯片条
+    const chipBar = el('div', '', 'curve-metrics-bar');
+    for (const m of available) {
+      const active = activeCurveKeys.has(m.key);
+      const chip = el('button', '', 'metric-chip' + (active ? ' active' : ''));
+      chip.type = 'button';
+      chip.style.setProperty('--metric-color', m.color);
+      const dot = el('span', '', 'metric-dot');
+      chip.append(dot, el('span', m.label));
+      chip.onclick = () => {
+        if (activeCurveKeys.has(m.key)) {
+          if (activeCurveKeys.size > 1) activeCurveKeys.delete(m.key);
+        } else {
+          activeCurveKeys.add(m.key);
+        }
+        renderChartArea(sim);
+      };
+      chipBar.append(chip);
+    }
+    host.append(chipBar);
+
+    const activeMetrics = available.filter((m) => activeCurveKeys.has(m.key));
+    if (!activeMetrics.length) {
+      host.append(el('p', '请至少选择 1 项曲线指标。', 'sub'));
+      return;
+    }
+
+    const leftMetrics = activeMetrics.filter((m) => m.axis === 'left');
+    const rightMetrics = activeMetrics.filter((m) => m.axis === 'right');
+    const n = activeMetrics[0].series.length;
+    if (selectedCurveTurn < 0 || selectedCurveTurn >= n) selectedCurveTurn = n - 1;
+
+    const leftMax = leftMetrics.length
+      ? niceCeiling(Math.max(1, ...leftMetrics.flatMap((m) => m.series)))
+      : 0;
+    const rightMax = rightMetrics.length
+      ? niceCeiling(Math.max(10, ...rightMetrics.flatMap((m) => m.series)))
+      : 0;
+
+    const w = 540;
+    const h = 210;
+    const padL = leftMetrics.length ? 42 : 18;
+    const padR = rightMetrics.length ? 58 : 18;
+    const padT = 18;
+    const padB = 30;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
+    const xOf = (i) => padL + (n > 1 ? (i / (n - 1)) * plotW : plotW / 2);
+    const yOf = (v, maxV) => padT + plotH - (maxV > 0 ? Math.max(0, v) / maxV : 0) * plotH;
+
+    const svg = svgEl('svg', { viewBox: `0 0 ${w} ${h}`, class: 'curve-svg multi-curve-svg' });
+
+    // 水平参考网格与左右 Y 轴刻度（4 等分）
+    for (let step = 0; step <= 4; step++) {
+      const ratio = step / 4;
+      const y = padT + plotH - ratio * plotH;
+      svg.append(svgEl('line', {
+        x1: padL,
+        x2: w - padR,
+        y1: y.toFixed(1),
+        y2: y.toFixed(1),
+        stroke: step === 0 ? 'rgba(148, 173, 206, 0.28)' : 'rgba(148, 173, 206, 0.13)',
+        'stroke-dasharray': step === 0 ? undefined : '3 4',
+      }));
+      if (leftMetrics.length) {
+        const lv = leftMax * ratio;
+        const ltxt = svgEl('text', {
+          x: padL - 7,
+          y: (y + 4).toFixed(1),
+          'text-anchor': 'end',
+          fill: '#9ab0ca',
+          'font-size': '12',
+        });
+        ltxt.textContent = formatMetricValue(lv, lv >= 10 || Number.isInteger(lv) ? 0 : 1);
+        svg.append(ltxt);
+      }
+      if (rightMetrics.length) {
+        const rv = rightMax * ratio;
+        const rtxt = svgEl('text', {
+          x: w - padR + 7,
+          y: (y + 4).toFixed(1),
+          'text-anchor': 'start',
+          fill: '#7cc4fa',
+          'font-size': '12',
+        });
+        rtxt.textContent = formatCompactScore(rv);
+        svg.append(rtxt);
+      }
+    }
+
+    // X 轴回合编号
+    const labelStep = n > 15 ? 2 : 1;
+    for (let i = 0; i < n; i++) {
+      if (i !== 0 && i !== n - 1 && i % labelStep !== 0) continue;
+      const xt = svgEl('text', {
+        x: xOf(i).toFixed(1),
+        y: h - 8,
+        'text-anchor': 'middle',
+        fill: i === selectedCurveTurn ? '#eef3fb' : '#9ab0ca',
+        'font-size': '12',
+        'font-weight': i === selectedCurveTurn ? '700' : '400',
+      });
+      xt.textContent = String(i);
+      svg.append(xt);
+    }
+
+    // 绘制面积与折线（先左轴 buff，最后绘分数使其更清晰）
+    const ordered = [...leftMetrics, ...rightMetrics];
+    for (const m of ordered) {
+      const maxV = m.axis === 'right' ? rightMax : leftMax;
+      const ptsArr = m.series.map((v, i) => [xOf(i), yOf(Number(v) || 0, maxV)]);
+      const pts = ptsArr.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+      const areaPts = `${ptsArr[0][0].toFixed(1)},${(padT + plotH).toFixed(1)} ${pts} ${ptsArr[n - 1][0].toFixed(1)},${(padT + plotH).toFixed(1)}`;
+      svg.append(svgEl('polygon', { fill: m.area, points: areaPts }));
+      svg.append(svgEl('polyline', {
+        fill: 'none',
+        stroke: m.color,
+        'stroke-width': m.key === 'score' ? '2.4' : '2',
+        'stroke-linejoin': 'round',
+        'stroke-linecap': 'round',
+        points: pts,
+      }));
+    }
+
+    // 交互参考竖线与高亮节点
+    const focusX = xOf(selectedCurveTurn);
+    const guideLine = svgEl('line', {
+      x1: focusX.toFixed(1),
+      x2: focusX.toFixed(1),
+      y1: padT,
+      y2: padT + plotH,
+      stroke: 'rgba(238, 243, 251, 0.36)',
+      'stroke-dasharray': '3 3',
+    });
+    svg.append(guideLine);
+
+    const focusDots = [];
+    for (const m of ordered) {
+      const maxV = m.axis === 'right' ? rightMax : leftMax;
+      const dot = svgEl('circle', {
+        cx: focusX.toFixed(1),
+        cy: yOf(Number(m.series[selectedCurveTurn]) || 0, maxV).toFixed(1),
+        r: '4',
+        fill: m.color,
+        stroke: '#121926',
+        'stroke-width': '1.6',
+      });
+      svg.append(dot);
+      focusDots.push({ m, maxV, dot });
+    }
+
+    // 下方实时回合读数条（悬停或手机点按任一回合即可查看精确均值）
+    const readout = el('div', '', 'curve-readout');
+    const updateReadout = (turnIdx) => {
+      selectedCurveTurn = turnIdx;
+      const gx = xOf(turnIdx).toFixed(1);
+      guideLine.setAttribute('x1', gx);
+      guideLine.setAttribute('x2', gx);
+      for (const { m, maxV, dot } of focusDots) {
+        dot.setAttribute('cx', gx);
+        dot.setAttribute('cy', yOf(Number(m.series[turnIdx]) || 0, maxV).toFixed(1));
+      }
+      readout.replaceChildren();
+      readout.append(el('strong', turnIdx === 0 ? '开局' : `第 ${turnIdx} 回合`, 'curve-readout-turn'));
+      for (const m of activeMetrics) {
+        const item = el('span', '', 'curve-readout-item');
+        const d = el('i', '', 'metric-dot');
+        d.style.background = m.color;
+        item.append(d, el('span', `${m.label} `), el('b', formatMetricValue(m.series[turnIdx], m.digits), 'tnum'));
+        readout.append(item);
+      }
+    };
+
+    // 为每个回合列添加透明交互热区（支持桌面悬停 & 移动端点击）
+    const colW = n > 1 ? plotW / (n - 1) : plotW;
+    for (let i = 0; i < n; i++) {
+      const cx = xOf(i);
+      const hit = svgEl('rect', {
+        x: Math.max(padL, cx - colW / 2).toFixed(1),
+        y: padT,
+        width: colW.toFixed(1),
+        height: plotH + 14,
+        fill: 'transparent',
+        style: 'cursor:pointer',
+      });
+      hit.addEventListener('mouseenter', () => updateReadout(i));
+      hit.addEventListener('click', () => updateReadout(i));
+      svg.append(hit);
+    }
+
+    updateReadout(selectedCurveTurn);
+    host.append(svg, readout);
+    const axisNote = el('div', '', 'range');
+    axisNote.append(
+      el('span', leftMetrics.length ? '左轴：血量 / Buff 均值' : '单轴模式'),
+      el('span', rightMetrics.length ? '右轴：累计分数均值 · 点击或悬停切回合' : '点击或悬停查看各回合')
+    );
+    host.append(axisNote);
+  }
+
   function renderChartArea(sim) {
     const host = document.getElementById('chartArea');
     host.replaceChildren();
-    const { snapshot, graph } = sim;
+    const { snapshot } = sim;
     const { result } = snapshot;
-    const graphScores = graph?.graphData?.[S.score] || graph?.graphData?.score || [];
-    const graphStamina = graph?.graphData?.[S.stamina] || graph?.graphData?.stamina || [];
-    const graphGenki = graph?.graphData?.[S.genki] || graph?.graphData?.genki || [];
-    const hasCurve = Array.isArray(graphScores) && graphScores.length > 1;
+    const availableMetrics = getAvailableCurveMetrics(sim);
+    const hasCurve = availableMetrics.length > 0;
     if (activeChart === 'curve' && !hasCurve) activeChart = 'hist';
 
     const tabs = el('div', '', 'filter-group');
-    for (const [k, lb] of [['hist', '分数分布'], ['curve', '回合均值曲线']]) {
+    for (const [k, lb] of [['hist', '分数分布'], ['box', '分位箱线图'], ['curve', '回合均值曲线']]) {
       const btn = el('button', lb, 'filter-chip' + (activeChart === k ? ' active' : ''));
       btn.type = 'button';
       btn.disabled = k === 'curve' && !hasCurve;
@@ -98,77 +600,12 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
     host.append(tabs);
 
     if (activeChart === 'curve' && hasCurve) {
-      const scores = graphScores;
-      const stamina = graphStamina;
-      const genki = graphGenki;
-      const n = scores.length;
-      const maxS = Math.max(1, ...scores);
-      const w = 520;
-      const h = 140;
-      const padX = 18;
-      const padY = 16;
-      const coord = (v, i) => [
-        padX + (n > 1 ? (i / (n - 1)) * (w - padX * 2) : (w - padX * 2) / 2),
-        h - padY - (v / maxS) * (h - padY * 2),
-      ];
-      const coords = scores.map((v, i) => coord(v, i));
-      const pts = coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
-      const areaPts = `${coords[0][0].toFixed(1)},${(h - padY).toFixed(1)} ${pts} ${coords[n - 1][0].toFixed(1)},${(h - padY).toFixed(1)}`;
-      const svgNS = 'http://www.w3.org/2000/svg';
-      const svg = document.createElementNS(svgNS, 'svg');
-      svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
-      svg.setAttribute('class', 'curve-svg');
+      renderMultiCurveChart(host, sim, availableMetrics);
+      return;
+    }
 
-      // 参考水平网格线
-      for (const ratio of [0.25, 0.5, 0.75, 1]) {
-        const y = h - padY - ratio * (h - padY * 2);
-        const line = document.createElementNS(svgNS, 'line');
-        line.setAttribute('x1', String(padX));
-        line.setAttribute('x2', String(w - padX));
-        line.setAttribute('y1', y.toFixed(1));
-        line.setAttribute('y2', y.toFixed(1));
-        line.setAttribute('stroke', 'rgba(148, 173, 206, 0.14)');
-        line.setAttribute('stroke-dasharray', '3 4');
-        svg.append(line);
-      }
-
-      const area = document.createElementNS(svgNS, 'polygon');
-      area.setAttribute('fill', 'rgba(124, 196, 250, 0.12)');
-      area.setAttribute('points', areaPts);
-      svg.append(area);
-
-      const poly = document.createElementNS(svgNS, 'polyline');
-      poly.setAttribute('fill', 'none');
-      poly.setAttribute('stroke', '#7cc4fa');
-      poly.setAttribute('stroke-width', '2.5');
-      poly.setAttribute('stroke-linejoin', 'round');
-      poly.setAttribute('stroke-linecap', 'round');
-      poly.setAttribute('points', pts);
-      svg.append(poly);
-
-      scores.forEach((v, i) => {
-        const [x, y] = coords[i];
-        const c = document.createElementNS(svgNS, 'circle');
-        c.setAttribute('cx', x.toFixed(1));
-        c.setAttribute('cy', y.toFixed(1));
-        c.setAttribute('r', i === n - 1 ? '4' : '3');
-        c.setAttribute('fill', '#f4b942');
-        const t = document.createElementNS(svgNS, 'title');
-        const turnLabel = i === 0 ? '开局' : `第 ${i} 回合`;
-        const stText = stamina[i] != null ? ` · 体力 ${Math.round(stamina[i])}` : '';
-        const gkText = genki[i] != null && genki[i] > 0 ? ` · 元气 ${Math.round(genki[i])}` : '';
-        t.textContent = `${turnLabel}：均分 ${numFmt.format(Math.round(v))}${stText}${gkText}`;
-        c.append(t);
-        svg.append(c);
-      });
-      const turnsTotal = Math.max(1, n - 1);
-      const endSt = stamina[n - 1] != null ? ` · 终局体力 ${Math.round(stamina[n - 1])}` : '';
-      const range = el('div', '', 'range');
-      range.append(
-        el('span', `开局 → 第 ${turnsTotal} 回合（悬停圆点查看各回合均分与体力）`),
-        el('span', `终局均分 ${numFmt.format(Math.round(scores[n - 1]))}${endSt}`)
-      );
-      host.append(svg, range);
+    if (activeChart === 'box') {
+      renderBoxPlotChart(host, sim);
       return;
     }
 
@@ -186,6 +623,7 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
     host.append(chart, range);
   }
 
+  // ---------------- 日志 / 分卡统计 ----------------
   function renderLogEntries(entries, idolId) {
     const ul = el('ul', '', 'log-tree');
     for (const item of entries || []) {
@@ -351,62 +789,396 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
     });
   }
 
-  function renderCompareTab(container, sim) {
-    const history = loadHistory();
-    if (!history.length) {
-      container.append(el('p', '暂无本地历史记录。运行模拟后会自动保存最近 20 条供并排比较。', 'sub'));
-      return;
+  // ---------------- 历史记录 & 已保存卡组库（含同标尺箱线图对比） ----------------
+  function buildInlineBoxSvg(item, scaleMax) {
+    if (item.mean == null || item.max == null || scaleMax <= 0) {
+      return el('span', '尚未模拟（载入后可跑分）', 'sub lib-untested');
+    }
+    const q = computeQuantiles(null, item);
+    const w = 220;
+    const h = 28;
+    const pad = 6;
+    const span = w - pad * 2;
+    const xOf = (v) => pad + Math.max(0, Math.min(1, v / scaleMax)) * span;
+    const xMin = xOf(q.min);
+    const xQ1 = xOf(q.q1);
+    const xMed = xOf(q.median);
+    const xMean = xOf(q.mean);
+    const xQ3 = xOf(q.q3);
+    const xMax = xOf(q.max);
+    const yMid = h / 2;
+
+    const svg = svgEl('svg', { viewBox: `0 0 ${w} ${h}`, class: 'lib-box-svg', role: 'img' });
+    const title = svgEl('title');
+    title.textContent = `最低 ${numFmt.format(q.min)} · P25 ${numFmt.format(q.q1)} · 中位 ${numFmt.format(q.median)} · 均分 ${numFmt.format(q.mean)} · P75 ${numFmt.format(q.q3)} · 最高 ${numFmt.format(q.max)}`;
+    svg.append(title);
+
+    // 淡参考槽线
+    svg.append(svgEl('line', { x1: pad, x2: w - pad, y1: yMid, y2: yMid, stroke: 'rgba(148, 173, 206, 0.14)', 'stroke-width': '1' }));
+    // 须线
+    svg.append(svgEl('line', { x1: xMin.toFixed(1), x2: xMax.toFixed(1), y1: yMid, y2: yMid, stroke: '#5aa5ff', 'stroke-width': '1.8' }));
+    svg.append(svgEl('line', { x1: xMin.toFixed(1), x2: xMin.toFixed(1), y1: yMid - 7, y2: yMid + 7, stroke: '#5aa5ff', 'stroke-width': '1.8' }));
+    svg.append(svgEl('line', { x1: xMax.toFixed(1), x2: xMax.toFixed(1), y1: yMid - 7, y2: yMid + 7, stroke: '#5aa5ff', 'stroke-width': '1.8' }));
+    // 箱体
+    svg.append(svgEl('rect', {
+      x: xQ1.toFixed(1),
+      y: yMid - 8,
+      width: Math.max(4, xQ3 - xQ1).toFixed(1),
+      height: '16',
+      rx: '3',
+      fill: 'rgba(56, 189, 248, 0.24)',
+      stroke: '#7cc4fa',
+      'stroke-width': '1.4',
+    }));
+    // 中位黄线
+    svg.append(svgEl('line', { x1: xMed.toFixed(1), x2: xMed.toFixed(1), y1: yMid - 8, y2: yMid + 8, stroke: '#f4b942', 'stroke-width': '2.4' }));
+    // 均分圆点
+    svg.append(svgEl('circle', { cx: xMean.toFixed(1), cy: yMid, r: '3.2', fill: '#eef3fb', stroke: '#38bdf8', 'stroke-width': '1.5' }));
+    return svg;
+  }
+
+  function renderDeckDetails(item) {
+    const ld = item.loadout;
+    const box = el('div', '', 'lib-detail');
+    if (!ld) {
+      box.append(el('p', '该记录缺少编成明细。', 'sub'));
+      return box;
+    }
+    const [vo = 0, da = 0, vi = 0, stamina = 0] = ld.params || [];
+    const bonusPct = Math.round((Number(ld.supportBonus) || 0) * 1000) / 10;
+    const statLine = el('div', '', 'lib-detail-stats tnum');
+    statLine.append(
+      el('span', `Vo ${vo}`, 'vo'),
+      el('span', `Da ${da}`, 'da'),
+      el('span', `Vi ${vi}`, 'vi'),
+      el('span', `体力 ${stamina}`, 'sub'),
+      el('span', ld.enterPercents ? '直接倍率' : `支援 +${bonusPct}%`, 'sub')
+    );
+    box.append(statLine);
+
+    if (item.mean != null) {
+      const q = computeQuantiles(null, item);
+      const scoreLine = el('p', `最低 ${numFmt.format(q.min)} · P25 ${numFmt.format(q.q1)} · 中位 ${numFmt.format(q.median)} · 均分 ${numFmt.format(q.mean)} · P75 ${numFmt.format(q.q3)} · 最高 ${numFmt.format(q.max)}`, 'sub tnum lib-score-line');
+      box.append(scoreLine);
     }
 
-    const stages = [...new Map(history.map((h) => [h.stageKey, h.stageTitle])).entries()];
-    const filterBar = el('div', '', 'filter-group');
-    const sel = el('select');
-    sel.add(new Option(`全部舞台 (${history.length})`, 'all'));
-    for (const [k, lb] of stages) sel.add(new Option(lb, k));
-    sel.value = historyFilterStage;
-    sel.onchange = () => { historyFilterStage = sel.value; renderDetailTabs(sim); };
-    filterBar.append(sel);
+    const pItems = (ld.pItemIds || []).filter(Boolean);
+    if (pItems.length) {
+      const row = el('div', '', 'lib-card-row');
+      row.append(el('span', 'P 道具：', 'sub'));
+      for (const id of pItems) {
+        const it = PItems.getById(id);
+        const pill = el('span', '', 'lib-card-pill');
+        pill.append(iconImg('pItem', id), el('span', it?.name || `#${id}`));
+        row.append(pill);
+      }
+      box.append(row);
+    }
+
+    const groups = ld.skillCardIdGroups || [];
+    const custs = ld.customizationGroups || [];
+    groups.forEach((grp, gIdx) => {
+      const filled = grp.map((id, sIdx) => ({ id, cust: custs[gIdx]?.[sIdx] })).filter((x) => x.id);
+      if (!filled.length) return;
+      const row = el('div', '', 'lib-card-row');
+      row.append(el('span', gIdx === 0 ? '主回忆：' : gIdx === 1 ? '副回忆：' : `回忆 ${gIdx + 1}：`, 'sub'));
+      for (const { id, cust } of filled) {
+        const card = SkillCards.getById(id);
+        const beans = beanCountOf(cust);
+        const pill = el('span', '', 'lib-card-pill' + (beans ? ' has-beans' : ''));
+        pill.append(iconImg('skillCard', id, item.idolId), el('span', (card?.name || `#${id}`) + (beans ? ` · ${beans}豆` : '')));
+        row.append(pill);
+      }
+      box.append(row);
+    });
+    return box;
+  }
+
+  function renderDeckLibrary(container, { sim = currentSim, onAfterLoad = null, showBackup = false } = {}) {
+    container.replaceChildren();
+    const history = loadHistory();
+    const saved = loadSavedDecks();
+
+    const rerender = () => {
+      renderDeckLibrary(container, { sim, onAfterLoad, showBackup });
+      const libBody = document.getElementById('deckLibBody');
+      if (libBody && libBody !== container && document.getElementById('deckLibDialog')?.open) {
+        renderDeckLibrary(libBody, { sim: currentSim, onAfterLoad, showBackup: true });
+      }
+      if (currentSim && activeTab === 'compare') {
+        const panel = document.getElementById('detailPanel');
+        if (panel && panel !== container) renderDeckLibrary(panel, { sim: currentSim, showBackup: false });
+      }
+      onLibraryChanged?.(loadHistory().length, loadSavedDecks().length);
+    };
+
+    // 1. 顶部分段：最近历史 vs 已保存
+    const modeBar = el('div', '', 'lib-mode-row');
+    const seg = el('div', '', 'filter-group');
+    for (const [k, lb] of [['history', `最近历史 (${history.length}/${MAX_HISTORY})`], ['saved', `已保存 (${saved.length})`]]) {
+      const btn = el('button', lb, 'filter-chip' + (libMode === k ? ' active' : ''));
+      btn.type = 'button';
+      btn.onclick = () => { libMode = k; editingDeckId = null; rerender(); };
+      seg.append(btn);
+    }
+    modeBar.append(seg);
+    container.append(modeBar);
+
+    const sourceList = libMode === 'saved' ? saved : history;
+
+    // 2. 筛选栏：舞台 / 流派 / 偶像
+    const filterBar = el('div', '', 'lib-filters');
+    const stageMap = new Map(sourceList.map((h) => [String(h.stageKey || ''), h.stageShort || h.stageTitle || '未知舞台']));
+    const stageSel = el('select');
+    stageSel.setAttribute('aria-label', '按舞台筛选');
+    stageSel.add(new Option(`全部舞台 (${sourceList.length})`, 'all'));
+    for (const [k, lb] of stageMap.entries()) {
+      if (k) stageSel.add(new Option(lb, k));
+    }
+    if (!stageMap.has(libFilterStage)) libFilterStage = 'all';
+    stageSel.value = libFilterStage;
+    stageSel.onchange = () => { libFilterStage = stageSel.value; rerender(); };
+
+    const planSel = el('select');
+    planSel.setAttribute('aria-label', '按流派筛选');
+    planSel.add(new Option('全部流派', 'all'));
+    for (const [k, lb] of [['sense', '感性'], ['logic', '理性'], ['anomaly', '非凡'], ['free', '不限']]) {
+      planSel.add(new Option(lb, k));
+    }
+    planSel.value = libFilterPlan;
+    planSel.onchange = () => { libFilterPlan = planSel.value; rerender(); };
+
+    const idolIdsInList = [...new Set(sourceList.map((h) => Number(h.idolId) || 0).filter(Boolean))];
+    const idolSel = el('select');
+    idolSel.setAttribute('aria-label', '按偶像筛选');
+    idolSel.add(new Option('全部偶像', 'all'));
+    for (const iid of idolIdsInList) {
+      const idol = idolById.get(iid);
+      idolSel.add(new Option(idol?.name || `偶像 #${iid}`, String(iid)));
+    }
+    if (libFilterIdol !== 'all' && !idolIdsInList.includes(Number(libFilterIdol))) libFilterIdol = 'all';
+    idolSel.value = libFilterIdol;
+    idolSel.onchange = () => { libFilterIdol = idolSel.value; rerender(); };
+
+    filterBar.append(stageSel, planSel, idolSel);
     container.append(filterBar);
 
-    const curMean = sim?.snapshot?.result?.mean ?? null;
-    const filtered = historyFilterStage === 'all' ? history : history.filter((h) => h.stageKey === historyFilterStage);
-    const listWrap = el('div', '', 'compare-list');
-
-    for (const item of filtered) {
-      const card = el('div', '', 'compare-item');
-      const delta = curMean != null ? item.mean - curMean : null;
-      const deltaText = delta === 0 ? '基准' : delta > 0 ? `+${numFmt.format(delta)}` : numFmt.format(delta);
-      const head = el('div', '', 'heading');
-      head.append(
-        el('strong', item.name || item.stageTitle),
-        el('span', `均分 ${numFmt.format(item.mean)} · 中位 ${numFmt.format(item.median)}${delta != null ? ' (' + deltaText + ')' : ''}`, 'tag')
-      );
-      const meta = el('p', `${item.stageTitle} · ${item.runs} 次 · ${item.beans ? item.beans + '豆' : '无豆'} · ${item.savedAt}`, 'sub');
-      const ops = el('div', '', 'filter-group');
-      const loadBtn = el('button', '载入此编成', 'secondary mini-btn');
-      loadBtn.type = 'button';
-      loadBtn.onclick = () => onLoadHistoryItem?.(item);
-      const renBtn = el('button', '重命名', 'secondary mini-btn');
-      renBtn.type = 'button';
-      renBtn.onclick = () => {
-        const nextName = prompt('为该编成记录命名：', item.name || '');
-        if (nextName == null) return;
-        const all = loadHistory().map((x) => (x.id === item.id ? { ...x, name: nextName.trim() } : x));
-        saveHistory(all);
-        renderDetailTabs(sim);
-      };
-      const delBtn = el('button', '删除', 'secondary mini-btn');
-      delBtn.type = 'button';
-      delBtn.onclick = () => {
-        const all = loadHistory().filter((x) => x.id !== item.id);
-        saveHistory(all);
-        renderDetailTabs(sim);
-      };
-      ops.append(loadBtn, renBtn, delBtn);
-      card.append(head, meta, ops);
-      listWrap.append(card);
+    // 历史上限提醒条
+    if (libMode === 'history' && history.length >= MAX_HISTORY) {
+      container.append(el('div', `已达上限 ${MAX_HISTORY} 条 — 新模拟会替换最早记录，点击「收藏」可永久保留到已保存。`, 'lib-banner'));
     }
-    container.append(listWrap);
+
+    const filtered = sourceList.filter((item) => {
+      if (libFilterStage !== 'all' && String(item.stageKey || '') !== libFilterStage) return false;
+      if (libFilterPlan !== 'all' && (item.plan || 'free') !== libFilterPlan) return false;
+      if (libFilterIdol !== 'all' && String(item.idolId || '') !== libFilterIdol) return false;
+      return true;
+    });
+
+    if (!filtered.length) {
+      const emptyMsg = sourceList.length
+        ? '当前筛选条件下没有匹配的卡组记录。'
+        : libMode === 'saved'
+          ? '还没有收藏的卡组。点击页面上方「收藏当前卡组」，或在「最近历史」中点「收藏」即可永久保存。'
+          : '暂无模拟历史记录。运行一次模拟后会自动记录最近 20 套编成与分位分布。';
+      container.append(el('p', emptyMsg, 'sub lib-empty'));
+    } else {
+      const scoredItems = filtered.filter((x) => x.max != null && Number(x.max) > 0);
+      const scaleMax = scoredItems.length ? niceCeiling(Math.max(...scoredItems.map((x) => Number(x.max) || 0))) : 0;
+
+      // 统一标尺刻度行（仅 4 个简洁刻度，窄屏零重叠）
+      if (scaleMax > 0) {
+        const axisRow = el('div', '', 'lib-axis-row');
+        axisRow.append(el('span', '编成 / 舞台', 'sub'));
+        const ticks = el('div', '', 'lib-axis-ticks tnum');
+        for (const r of [0, 1 / 3, 2 / 3, 1]) {
+          ticks.append(el('span', formatCompactScore(scaleMax * r)));
+        }
+        axisRow.append(ticks);
+        container.append(axisRow);
+      }
+
+      const curMean = sim?.snapshot?.result?.mean ?? null;
+      const listWrap = el('div', '', 'compare-list');
+
+      for (const item of filtered) {
+        const isExpanded = expandedDeckIds.has(item.id);
+        const card = el('div', '', 'compare-item lib-card' + (isExpanded ? ' is-expanded' : ''));
+
+        const mainRow = el('div', '', 'lib-card-main');
+
+        // 左侧：展开按钮 + 偶像头像 + 名称/舞台/时间
+        const left = el('div', '', 'lib-card-left');
+        const expBtn = el('button', isExpanded ? '▾' : '▸', 'secondary lib-expand-btn');
+        expBtn.type = 'button';
+        expBtn.title = isExpanded ? '收起卡组明细' : '展开卡组明细';
+        expBtn.setAttribute('aria-expanded', String(isExpanded));
+        expBtn.onclick = () => {
+          if (expandedDeckIds.has(item.id)) expandedDeckIds.delete(item.id);
+          else expandedDeckIds.add(item.id);
+          rerender();
+        };
+
+        const avatarWrap = el('div', '', 'lib-avatar');
+        const pKey = ['sense', 'logic', 'anomaly'].includes(item.plan) ? item.plan : 'free';
+        avatarWrap.append(el('span', (PLAN_LABELS[pKey] || '卡').slice(0, 1), `lib-avatar-fallback plan-${pKey}`));
+        if (item.idolId) {
+          avatarWrap.append(iconImg('idol', item.idolId));
+        }
+
+        const metaCol = el('div', '', 'lib-meta-col');
+        const titleText = item.name || formatRelativeTime(item) || item.stageTitle;
+        const delta = curMean != null && item.mean != null ? item.mean - curMean : null;
+        const deltaStr = delta == null ? '' : delta === 0 ? '基准' : delta > 0 ? `+${numFmt.format(delta)}` : numFmt.format(delta);
+        const subParts = [
+          item.stageShort || item.stageTitle,
+          item.mean != null ? `均 ${formatCompactScore(item.mean)}` : '未跑分',
+          item.beans ? `${item.beans}豆` : '无豆',
+        ];
+        if (deltaStr) subParts.push(deltaStr);
+
+        if (editingDeckId === item.id) {
+          const renForm = el('form', '', 'lib-rename-form');
+          const inp = el('input');
+          inp.type = 'text';
+          inp.value = item.name || '';
+          inp.placeholder = '输入卡组备注名';
+          const okBtn = el('button', '保存', 'mini-btn');
+          okBtn.type = 'submit';
+          const cancelBtn = el('button', '取消', 'secondary mini-btn');
+          cancelBtn.type = 'button';
+          cancelBtn.onclick = () => { editingDeckId = null; rerender(); };
+          renForm.append(inp, okBtn, cancelBtn);
+          renForm.onsubmit = (e) => {
+            e.preventDefault();
+            const nextName = inp.value.trim();
+            const updater = (arr) => arr.map((x) => (x.id === item.id ? { ...x, name: nextName } : x));
+            if (libMode === 'saved') saveSavedDecks(updater(loadSavedDecks()));
+            else saveHistory(updater(loadHistory()));
+            editingDeckId = null;
+            rerender();
+          };
+          metaCol.append(renForm);
+        } else {
+          const titleRow = el('div', '', 'lib-title-row');
+          titleRow.append(el('strong', titleText, 'lib-title'));
+          if (item.name && item.savedAtMs) {
+            titleRow.append(el('span', formatRelativeTime(item), 'sub lib-time'));
+          }
+          metaCol.append(titleRow, el('span', subParts.join(' · '), 'sub lib-sub tnum'));
+        }
+
+        left.append(expBtn, avatarWrap, metaCol);
+
+        // 右侧：统一标尺箱线图
+        const plotWrap = el('div', '', 'lib-card-plot');
+        plotWrap.append(buildInlineBoxSvg(item, scaleMax));
+
+        mainRow.append(left, plotWrap);
+        card.append(mainRow);
+
+        // 操作栏
+        const ops = el('div', '', 'lib-card-ops');
+        const loadBtn = el('button', '载入编成', 'secondary mini-btn');
+        loadBtn.type = 'button';
+        loadBtn.onclick = () => {
+          onLoadHistoryItem?.(item);
+          onAfterLoad?.(item);
+        };
+
+        const renBtn = el('button', '重命名', 'secondary mini-btn');
+        renBtn.type = 'button';
+        renBtn.onclick = () => { editingDeckId = item.id; rerender(); };
+
+        ops.append(loadBtn);
+        if (libMode === 'history') {
+          const alreadySaved = saved.some((s) => s.sourceId === item.id || s.id === item.id);
+          const favBtn = el('button', alreadySaved ? '已收藏 ★' : '收藏保存', 'secondary mini-btn' + (alreadySaved ? ' is-fav' : ''));
+          favBtn.type = 'button';
+          favBtn.disabled = alreadySaved;
+          favBtn.onclick = () => {
+            const copy = {
+              ...structuredClone(item),
+              id: 'sv-' + Date.now() + '-' + Math.random().toString(16).slice(2, 6),
+              sourceId: item.id,
+              savedAtMs: Date.now(),
+            };
+            saveSavedDecks([copy, ...loadSavedDecks()]);
+            rerender();
+          };
+          ops.append(favBtn);
+        }
+        ops.append(renBtn);
+
+        const delBtn = el('button', '删除', 'danger-btn mini-btn');
+        delBtn.type = 'button';
+        delBtn.onclick = () => {
+          if (libMode === 'saved') saveSavedDecks(loadSavedDecks().filter((x) => x.id !== item.id));
+          else saveHistory(loadHistory().filter((x) => x.id !== item.id));
+          expandedDeckIds.delete(item.id);
+          rerender();
+        };
+        ops.append(delBtn);
+        card.append(ops);
+
+        if (isExpanded) {
+          card.append(renderDeckDetails(item));
+        }
+
+        listWrap.append(card);
+      }
+      container.append(listWrap);
+    }
+
+    // 3. 备份导入导出（仅在卡组库弹窗中提供，防止清缓存丢失收藏）
+    if (showBackup) {
+      const backupDet = el('details', '', 'subtool-box lib-backup');
+      backupDet.append(el('summary', '备份与恢复（导出/导入已保存卡组 JSON）'));
+      const backupBody = el('div', '', 'lib-backup-body');
+      const area = el('textarea');
+      area.rows = 3;
+      area.placeholder = '点击「生成备份」导出 JSON，或粘贴之前导出的 JSON 后点击「合并导入」';
+      const msg = el('p', '', 'sub');
+      const btnRow = el('div', '', 'filter-group');
+
+      const expBtn = el('button', '生成备份文本', 'secondary mini-btn');
+      expBtn.type = 'button';
+      expBtn.onclick = async () => {
+        const data = JSON.stringify(loadSavedDecks());
+        area.value = data;
+        try {
+          await navigator.clipboard.writeText(data);
+          msg.textContent = `已导出 ${loadSavedDecks().length} 套已保存卡组并复制到剪贴板。`;
+        } catch {
+          msg.textContent = `已生成 ${loadSavedDecks().length} 套卡组备份，请全选复制保存。`;
+        }
+      };
+
+      const impBtn = el('button', '合并导入', 'secondary mini-btn');
+      impBtn.type = 'button';
+      impBtn.onclick = () => {
+        try {
+          const parsed = JSON.parse(area.value.trim());
+          if (!Array.isArray(parsed)) throw new Error('格式应为数组');
+          const valid = parsed.filter((x) => x && typeof x === 'object' && x.loadout);
+          if (!valid.length) throw new Error('未找到有效卡组条目');
+          const existing = loadSavedDecks();
+          const existIds = new Set(existing.map((x) => x.id));
+          const merged = [...valid.filter((x) => !existIds.has(x.id)), ...existing].slice(0, MAX_SAVED);
+          saveSavedDecks(merged);
+          libMode = 'saved';
+          msg.textContent = `已导入 ${valid.length} 套卡组。`;
+          rerender();
+        } catch (err) {
+          msg.textContent = '导入失败：' + (err?.message || 'JSON 格式无效');
+        }
+      };
+
+      btnRow.append(expBtn, impBtn);
+      backupBody.append(area, btnRow, msg);
+      backupDet.append(backupBody);
+      container.append(backupDet);
+    }
   }
 
   function renderDetailTabs(sim) {
@@ -421,7 +1193,7 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
     panel.replaceChildren();
     if (activeTab === 'logs') renderLogsTab(panel, sim);
     else if (activeTab === 'stats') renderStatsTab(panel, sim);
-    else renderCompareTab(panel, sim);
+    else renderDeckLibrary(panel, { sim, showBackup: false });
   }
 
   function renderAutoResult(sim) {
@@ -451,27 +1223,80 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
     renderDetailTabs(sim);
   }
 
-  function recordToHistory(sim) {
-    const { snapshot, stageObj, fullLoadout, linkLoadouts } = sim;
-    const totalBeans = (snapshot.loadout.customizationGroups || []).flat().reduce((sum, c) => sum + beanCountOf(c), 0);
-    const entry = {
-      id: Date.now() + '-' + Math.random().toString(16).slice(2, 6),
+  function buildHistoryEntryFromSim(sim, idPrefix = 'h') {
+    const { snapshot, stageObj, fullLoadout, linkLoadouts, config, scores } = sim;
+    const totalBeans = (fullLoadout.customizationGroups || []).flat().reduce((sum, c) => sum + beanCountOf(c), 0);
+    const q = computeQuantiles(scores, snapshot.result);
+    const nowMs = Date.now();
+    return {
+      id: `${idPrefix}-${nowMs}-${Math.random().toString(16).slice(2, 6)}`,
       name: '',
       stageKey: String(stageObj?.id ?? snapshot.loadout.stageId),
       stageTitle: formatStageTitle(stageObj || snapshot.stage),
-      mean: snapshot.result.mean,
-      median: snapshot.result.median,
-      min: snapshot.result.min,
-      max: snapshot.result.max,
+      stageShort: formatStageShort(stageObj || snapshot.stage),
+      plan: config?.idol?.plan || stageObj?.plan || 'free',
+      idolId: sim.idolId || config?.idol?.idolId || 0,
+      mean: q.mean,
+      median: q.median,
+      min: q.min,
+      max: q.max,
+      q1: q.q1,
+      q3: q.q3,
       runs: snapshot.result.runs,
       beans: totalBeans,
-      savedAt: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+      savedAtMs: nowMs,
+      savedAt: new Date(nowMs).toLocaleTimeString('zh-CN', { hour12: false }),
       loadout: structuredClone(fullLoadout),
       linkLoadouts: linkLoadouts ? structuredClone(linkLoadouts) : null,
       snapshot,
     };
+  }
+
+  function recordToHistory(sim) {
+    const entry = buildHistoryEntryFromSim(sim, 'h');
     const next = [entry, ...loadHistory()].slice(0, MAX_HISTORY);
     saveHistory(next);
+    onLibraryChanged?.(next.length, loadSavedDecks().length);
+  }
+
+  function saveCurrentDeck({ stageObj, fullLoadout, linkLoadouts, config, latestSim, name = '' }) {
+    const useSim = latestSim && String(latestSim.stageObj?.id) === String(stageObj?.id) &&
+      JSON.stringify(latestSim.fullLoadout) === JSON.stringify(fullLoadout);
+    let entry;
+    if (useSim) {
+      entry = buildHistoryEntryFromSim(latestSim, 'sv');
+    } else {
+      const nowMs = Date.now();
+      const totalBeans = (fullLoadout.customizationGroups || []).flat().reduce((sum, c) => sum + beanCountOf(c), 0);
+      entry = {
+        id: `sv-${nowMs}-${Math.random().toString(16).slice(2, 6)}`,
+        name: '',
+        stageKey: String(stageObj?.id ?? fullLoadout.stageId),
+        stageTitle: formatStageTitle(stageObj),
+        stageShort: formatStageShort(stageObj),
+        plan: config?.idol?.plan || stageObj?.plan || 'free',
+        idolId: config?.idol?.idolId || 0,
+        mean: null,
+        median: null,
+        min: null,
+        max: null,
+        q1: null,
+        q3: null,
+        runs: 0,
+        beans: totalBeans,
+        savedAtMs: nowMs,
+        savedAt: new Date(nowMs).toLocaleTimeString('zh-CN', { hour12: false }),
+        loadout: structuredClone(fullLoadout),
+        linkLoadouts: linkLoadouts ? structuredClone(linkLoadouts) : null,
+        snapshot: null,
+      };
+    }
+    if (name) entry.name = name;
+    const next = [entry, ...loadSavedDecks()].slice(0, MAX_SAVED);
+    saveSavedDecks(next);
+    libMode = 'saved';
+    onLibraryChanged?.(loadHistory().length, next.length);
+    return entry;
   }
 
   function exportCsv() {
@@ -596,7 +1421,6 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
       }
       host.append(statusBox);
 
-      // AI 推荐映射
       const expByCard = new Map();
       let bestCard = undefined;
       if (suggestion?.plays) {
@@ -606,7 +1430,6 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
         host.append(el('p', `AI 推荐：${bestLabel}（预期终局 ${numFmt.format(Math.round(suggestion.best.mean))} 分）`, 'manual-recommend'));
       }
 
-      // 持有手牌操作
       const handGrid = el('div', '', 'manual-hand-grid');
       const cardMap = st[S.cardMap];
       for (const cardIdx of decision.handCards) {
@@ -626,7 +1449,6 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
       }
       host.append(handGrid);
 
-      // P 饮料按钮（培育考试中）
       if (decision.pDrinks?.length) {
         const drinkRow = el('div', '', 'filter-group');
         decision.pDrinks.forEach((drink, idx) => {
@@ -639,7 +1461,6 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
         host.append(drinkRow);
       }
 
-      // 跳过 + 实机校准操作栏
       const tools = el('div', '', 'manual-tools');
       const skipMean = expByCard.has(null) ? `（预期 ${numFmt.format(Math.round(expByCard.get(null)))}）` : '';
       const skipBtn = el('button', '跳过本回合' + skipMean, 'secondary' + (bestCard === null ? ' recommended' : ''));
@@ -655,7 +1476,6 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
       host.append(tools);
     }
 
-    // 下方展示本局已走回合日志
     const structured = structureLogs(logs || []);
     if (structured?.length) {
       host.append(el('h3', '本局出牌记录', 'manual-log-head'));
@@ -679,8 +1499,11 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
   return {
     renderAutoResult,
     recordToHistory,
+    saveCurrentDeck,
+    renderDeckLibrary,
     drawSnapshotCanvas,
     renderManualView,
+    getLibraryCounts: () => ({ history: loadHistory().length, saved: loadSavedDecks().length }),
     refreshCompare: () => currentSim && renderDetailTabs(currentSim),
   };
 }

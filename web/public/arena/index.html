@@ -4,15 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>竞技场模拟器 · GKMS Box</title>
-  <link rel="stylesheet" href="../tokens.css?v=20261201-v5">
-  <link rel="stylesheet" href="./arena.css?v=20261201-v5">
-  <script type="module" src="./arena.js?v=20261201-v6"></script>
+  <link rel="stylesheet" href="../tokens.css?v=20261201-v7">
+  <link rel="stylesheet" href="./arena.css?v=20261201-v7">
+  <script type="module" src="./arena.js?v=20261201-v7"></script>
 </head>
 <body>
   <header class="top">
     <div class="shell top-inner">
       <b class="brand"><span>◇</span> GKMS BOX · 竞技场模拟器</b>
       <div class="top-actions">
+        <button type="button" id="openDeckLib" class="secondary mini-btn">历史 / 卡组库</button>
         <a class="button secondary mini-btn" href="../">返回 BOX</a>
       </div>
     </div>
@@ -26,6 +27,7 @@
       </div>
       <div class="intro-btns">
         <button type="button" id="example" class="secondary">载入示例编成</button>
+        <button type="button" id="saveDeckBtn" class="secondary">收藏当前卡组</button>
         <button type="button" id="clearAll" class="secondary">清空编成</button>
         <button type="button" id="copyUrl" class="secondary">复制编成 URL</button>
       </div>
@@ -253,6 +255,18 @@
     </div>
     <canvas id="resultImage" width="960" height="770" aria-label="竞技场结果图"></canvas>
     <a id="download" class="button" download="gkms-arena.png">下载 PNG</a>
+  </dialog>
+
+  <!-- 弹窗 6：历史记录与已保存卡组库 -->
+  <dialog id="deckLibDialog" class="deck-lib-dialog">
+    <div class="heading">
+      <div>
+        <h2>历史记录 &amp; 已保存卡组</h2>
+        <span class="sub">随时浏览并载入曾用或收藏的编成，支持同标尺箱线图直观对比</span>
+      </div>
+      <button id="closeDeckLib" class="secondary" type="button">关闭</button>
+    </div>
+    <div id="deckLibBody" class="deck-lib-body"></div>
   </dialog>
 </body>
 </html>
