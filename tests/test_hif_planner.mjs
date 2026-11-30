@@ -324,9 +324,10 @@ test('HIF 参数编解码器前后端字节一致、边界拒绝与自定义求�
 
   const HifParamsCodec = require(pluginCodecPath);
 
-  // 1. 全默认编码为空字符串，且默认三属回忆固值为 80 (4×20)，B41/B46 为 0
+  // 1. 全默认编码为空字符串，且默认三属回忆固值为 80 (4×20)，B39 为 8，B41/B46 为 0
   const defaults = HifParamsCodec.getDefaultParams();
   assert.equal(defaults.mf3, 80);
+  assert.equal(defaults.B39, 8);
   assert.equal(defaults.B41, 0);
   assert.equal(defaults.B46, 0);
   assert.equal(HifParamsCodec.encodeHifParams(defaults), '');

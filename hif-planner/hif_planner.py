@@ -147,7 +147,7 @@ BASE_HIF_ACTIONS = {
     "B36": 3,   # 删m卡
     "B37": 3,   # 删a卡
     "B38": 3,   # 变卡
-    "B39": 0,   # 相谈饮料（默认0，可选）
+    "B39": 8,   # 相谈饮料（默认8，可选）
     "B40": 20,  # 饮料（基础获取，仅叠加小饮料）
     "B41": 4,   # 指导（联动特别指导）
     "B42": 10,  # 抓集中卡
@@ -388,7 +388,7 @@ class HIFRouteConfig:
     business_count: int = 6
     delete_count: int = 6
     rest_count: int = 0
-    consult_drinks: int = 0
+    consult_drinks: int = 8
     sp20_count: int = 4
     base_drinks: int = 20
     calc_item: bool = True
@@ -997,7 +997,7 @@ def main():
     parser.add_argument("--sp-seq", default=None, help="固定路线时手动指定8天SP分配(1/2/3)")
     parser.add_argument("--ssr-pick", type=int, default=10, help="抓SSR卡次数(B44)，默认 10")
     parser.add_argument("--sp20", type=int, default=4, help="20SP触发次数(B49)，默认吃满 4 次")
-    parser.add_argument("--consult-drinks", type=int, default=0, help="相谈买饮料总数(B39)，默认 0（可选）")
+    parser.add_argument("--consult-drinks", type=int, default=8, help="相谈买饮料总数(B39)，默认 8（可选）")
     parser.add_argument("--min-sp", default="0,0,0", help="一,二,三属性槽位最低SP卡数，默认 0,0,0（默认满SP）")
     parser.add_argument(
         "--route-mode",
