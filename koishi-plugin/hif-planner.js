@@ -424,26 +424,24 @@
         const seq = [];
         const counts = [0, 0, 0];
         const ev = [[], [], []];
-        const sums = [0, 0, 0];
         for (let w = 0; w < 8; w += 1) {
           const s = ((mask >> (7 - w)) & 1) === 0 ? sA : sB;
           seq.push(s + 1);
           counts[s] += 1;
           ev[s].push(SP_PRIMARY_BONUS[w]);
-          sums[s] += SP_PRIMARY_BONUS[w];
           const sec = SP_SECONDARY_SLOT[s];
           ev[sec].push(SP_OTHER_BONUS[w]);
-          sums[sec] += SP_OTHER_BONUS[w];
         }
         const gKey = counts.join(',');
         if (!groupsMap.has(gKey)) {
           groupsMap.set(gKey, { key: gKey, counts, pair: [sA, sB], seen: new Set(), variants: [] });
         }
         const grp = groupsMap.get(gKey);
-        const vKey = sums.join(',');
+        // 每次课程独立取整，只有各属性的奖励分布完全一致才能合并。
+        const vKey = ev.map((events) => events.sort((a, b) => a - b).join(',')).join('|');
         if (!grp.seen.has(vKey)) {
           grp.seen.add(vKey);
-          grp.variants.push({ seq, counts, events: ev, sums });
+          grp.variants.push({ seq, counts, events: ev });
         }
       }
     }
@@ -1770,6 +1768,7 @@
     HIF_EXAM_LINES,
     HIF_GLOBAL_PCT_BONUS,
     HIF_GLOBAL_FLAT_BONUS,
+    precomputeSpGroups,
     compileCardExpr,
     buildHifEngineFromData,
     loadHifEngine,

@@ -1,6 +1,5 @@
-import schema from '../koishi-plugin/arena-snapshot.js';
+import { CODE_PATTERN, MAX_SNAPSHOT_BYTES, normalizeSnapshot } from './arena-snapshot.mjs';
 
-const { CODE_PATTERN, MAX_SNAPSHOT_BYTES, normalizeSnapshot } = schema;
 const TTL = 180 * 24 * 3600;
 const prefix = 'arena:snapshot:';
 const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -32,13 +31,17 @@ async function rateLimited(request) {
   const cache = globalThis.caches?.default;
   const ip = request.headers.get('cf-connecting-ip');
   if (!cache || !ip) return false;
-  const minute = Math.floor(Date.now() / 60000);
-  const key = new Request('https://rate-limit.internal/arena/' + encodeURIComponent(ip) + '/' + minute);
-  const match = await cache.match(key);
-  const count = match ? (Number(await match.text()) || 0) : 0;
-  if (count >= 8) return true;
-  await cache.put(key, new Response(String(count + 1), { headers: { 'Cache-Control': 'public, max-age=65' } }));
-  return false;
+  try {
+    const minute = Math.floor(Date.now() / 60000);
+    const key = new Request('https://rate-limit.internal/arena/' + encodeURIComponent(ip) + '/' + minute);
+    const match = await cache.match(key);
+    const count = match ? (Number(await match.text()) || 0) : 0;
+    if (count >= 8) return true;
+    await cache.put(key, new Response(String(count + 1), { headers: { 'Cache-Control': 'public, max-age=65' } }));
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 export async function postSnapshot({ request, env }) {

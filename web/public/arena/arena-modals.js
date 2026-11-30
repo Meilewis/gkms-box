@@ -1,0 +1,873 @@
+import {
+  MAX_BEANS,
+  PLAN_LABELS,
+  RARITY_RANK,
+  SOURCE_LABELS,
+  STAGE_TYPE_LABELS,
+  STAGE_FIELD_ZH,
+  STANCE_ZH,
+  DECISION_TITLE_ZH,
+  el,
+  beanCountOf,
+  custZhName,
+  formatStageTitle,
+  iconImg,
+  pctFmt,
+} from './arena-i18n.js?v=20261130-v3';
+
+const TRUE_END_SCENARIOS = [
+  ['hajime', '初'],
+  ['nia', 'N.I.A'],
+  ['hif', 'H.I.F'],
+];
+const AFFECTION_RANGES = [
+  { value: 0, label: '0–21' },
+  { value: 22, label: '22–24' },
+  { value: 37, label: '25–37' },
+];
+const SENSEI_LEVELS = [
+  { value: 0, label: '未编入' },
+  { value: 1, label: 'Lv 1–24 (+4)' },
+  { value: 25, label: 'Lv 25–39 (+5)' },
+  { value: 40, label: 'Lv 40–44 (+6)' },
+  { value: 45, label: 'Lv 45–49 (+7)' },
+  { value: 50, label: 'Lv 50–54 (+8)' },
+  { value: 60, label: 'Lv 55–60 (+9)' },
+];
+
+export function createModals(Core, previewStages) {
+  const {
+    Customizations,
+    IdolRoad,
+    Idols,
+    PDrinks,
+    PIdols,
+    PItems,
+    ProduceExams,
+    SkillCards,
+    Stages,
+    IdolConfig,
+    S,
+    SET_VALUE_FIELDS,
+    HIDDEN_CARD_IDS,
+    HIDDEN_ITEM_IDS,
+    getProduceExamStage,
+    getAvailableTrueEndScenarios,
+    getMemoryStaminaBreakdown,
+    getLoadoutStaminaContributions,
+    deserializeEffectSequence,
+    serializeEffectSequence,
+  } = Core;
+
+  const hiddenCards = new Set(HIDDEN_CARD_IDS || []);
+  const hiddenItems = new Set(HIDDEN_ITEM_IDS || []);
+  const allIdols = Idols.getAll();
+  const allPIdols = PIdols.getAll();
+  const pIdolById = new Map(allPIdols.map((p) => [p.id, p]));
+  const idolById = new Map(allIdols.map((i) => [i.id, i]));
+
+  // ---------------- 1. 舞台选择与自定义舞台弹窗 ----------------
+  const stageDialog = document.getElementById('stageDialog');
+  let stageTab = 'contest';
+  let stagePickCb = null;
+  let stageCurrent = null;
+  let stageLoadout = null;
+
+  function groupedStages() {
+    const all = [...Stages.getAll()].sort((a, b) => {
+      if ((b.season || 0) !== (a.season || 0)) return (b.season || 0) - (a.season || 0);
+      return (b.id || 0) - (a.id || 0);
+    });
+    const map = { contest: [], linkContest: [], event: [], idolRoad: [], produceExam: [] };
+    for (const s of all) {
+      if (map[s.type]) map[s.type].push(s);
+    }
+    map.produceExam = ProduceExams.getAll().map((exam) => getProduceExamStage(exam.id));
+    return map;
+  }
+
+  function renderStageDialog() {
+    const tabsHost = document.getElementById('stageTabs');
+    const bodyHost = document.getElementById('stageModalBody');
+    const byType = groupedStages();
+    const tabKeys = ['contest', 'linkContest', 'event', 'idolRoad', 'produceExam', 'custom'];
+
+    tabsHost.replaceChildren(...tabKeys.map((key) => {
+      const btn = el('button', STAGE_TYPE_LABELS[key], 'filter-chip' + (stageTab === key ? ' active' : ''));
+      btn.type = 'button';
+      btn.onclick = () => {
+        stageTab = key;
+        renderStageDialog();
+      };
+      return btn;
+    }));
+
+    bodyHost.replaceChildren();
+    if (stageTab === 'custom') {
+      renderCustomStageForm(bodyHost);
+      return;
+    }
+
+    const listWrap = el('div', '', 'stage-list');
+    // 在竞技场标签顶部放入第 57 赛季预览
+    if (stageTab === 'contest' && previewStages.length) {
+      for (const pv of previewStages) {
+        if (byType.contest.some((s) => s.season === pv.season && s.stage === pv.stage)) continue;
+        const btn = buildStageOptionButton(pv, true);
+        listWrap.append(btn);
+      }
+    }
+
+    let list = byType[stageTab] || [];
+    if (stageTab === 'idolRoad' && stageLoadout) {
+      try {
+        const pIdolId = new IdolConfig(stageLoadout).pIdolId;
+        const roadIds = pIdolId ? IdolRoad.getStageIds(pIdolId) : null;
+        if (roadIds && roadIds.length) {
+          const filtered = list.filter((s) => roadIds.includes(s.id));
+          if (filtered.length) list = filtered;
+        }
+      } catch {}
+    }
+
+    if (!list.length) {
+      bodyHost.append(el('p', '该分类下暂无可用舞台。', 'sub'));
+      return;
+    }
+    for (const st of list) {
+      listWrap.append(buildStageOptionButton(st, false));
+    }
+    bodyHost.append(listWrap);
+  }
+
+  function buildStageOptionButton(st, isPreview) {
+    const isSelected = stageCurrent && String(stageCurrent.id) === String(st.id);
+    const btn = el('button', '', 'stage-opt' + (isSelected ? ' selected' : ''));
+    btn.type = 'button';
+    const top = el('div', '', 'stage-opt-top');
+    top.append(
+      el('strong', formatStageTitle(st)),
+      el('span', (PLAN_LABELS[st.plan] || st.plan || '不限') + (isPreview ? ' · 预览' : ''), 'tag')
+    );
+    const cr = st.criteria && typeof st.criteria === 'object'
+      ? [st.criteria.vocal, st.criteria.dance, st.criteria.visual]
+      : String(st.criteria || '0.33,0.33,0.34').split(',').map(Number);
+    const bar = el('div', '', 'criteria mini-criteria');
+    cr.forEach((w) => {
+      const s = el('span', '');
+      s.style.flexGrow = Number(w) || 0.01;
+      bar.append(s);
+    });
+    const metaParts = [`Vo ${pctFmt.format(cr[0] || 0)} / Da ${pctFmt.format(cr[1] || 0)} / Vi ${pctFmt.format(cr[2] || 0)}`];
+    if (st.turnCounts && typeof st.turnCounts === 'object') {
+      const total = (st.turnCounts.vocal || 0) + (st.turnCounts.dance || 0) + (st.turnCounts.visual || 0);
+      metaParts.push(`共 ${total} 回合`);
+    } else if (st.totalTurns) {
+      metaParts.push(`共 ${st.totalTurns} 回合`);
+    }
+    btn.append(top, bar, el('span', metaParts.join(' · '), 'sub'));
+    btn.onclick = () => {
+      stageDialog.close();
+      stagePickCb?.(isPreview ? { preview: st } : { stageId: st.id });
+    };
+    return btn;
+  }
+
+  function renderCustomStageForm(container) {
+    const init = stageCurrent && stageCurrent.id === 'custom'
+      ? stageCurrent
+      : {
+          type: 'contest',
+          plan: 'free',
+          turnCounts: { vocal: 4, dance: 4, visual: 4 },
+          firstTurns: { vocal: 0.34, dance: 0.33, visual: 0.33 },
+          criteria: { vocal: 0.4, dance: 0.3, visual: 0.3 },
+          linkTurnCounts: [4, 4, 4],
+          effects: [],
+        };
+
+    const form = el('form', '', 'custom-stage-form');
+    const typeSel = el('select');
+    for (const [k, label] of [['contest', '竞技场'], ['linkContest', 'Link Contest'], ['event', '活动']]) {
+      typeSel.add(new Option(label, k));
+    }
+    typeSel.value = ['contest', 'linkContest', 'event'].includes(init.type) ? init.type : 'contest';
+
+    const planSel = el('select');
+    for (const [k, label] of Object.entries(PLAN_LABELS)) planSel.add(new Option(label, k));
+    planSel.value = init.plan || 'free';
+
+    const row1 = el('div', '', 'custom-grid-2');
+    const lType = el('label', '舞台类型');
+    lType.append(typeSel);
+    const lPlan = el('label', '推荐流派');
+    lPlan.append(planSel);
+    row1.append(lType, lPlan);
+
+    function tripleInputs(title, values, step = '1', min = '0') {
+      const wrap = el('div', '', 'custom-triple');
+      wrap.append(el('span', title, 'sub'));
+      const grid = el('div', '', 'custom-grid-3');
+      const inputs = {};
+      for (const [k, lb, cls] of [['vocal', 'Vo', 'vo'], ['dance', 'Da', 'da'], ['visual', 'Vi', 'vi']]) {
+        const lab = el('label', lb, cls);
+        const inp = el('input');
+        inp.type = 'number';
+        inp.step = step;
+        inp.min = min;
+        inp.value = values?.[k] ?? 0;
+        lab.append(inp);
+        grid.append(lab);
+        inputs[k] = inp;
+      }
+      wrap.append(grid);
+      return { wrap, inputs };
+    }
+
+    const tc = tripleInputs('各属性回合数', init.turnCounts || { vocal: 4, dance: 4, visual: 4 }, '1', '0');
+    const ft = tripleInputs('首回合比例（权重）', init.firstTurns || { vocal: 1, dance: 0, visual: 0 }, '0.05', '0');
+    const cr = tripleInputs('审查基准（总和建议为 1）', init.criteria || { vocal: 0.4, dance: 0.3, visual: 0.3 }, '0.05', '0');
+
+    const linkWrap = el('div', '', 'custom-triple');
+    linkWrap.append(el('span', 'Link 各阶段回合数（OP / MID / ED）', 'sub'));
+    const linkGrid = el('div', '', 'custom-grid-3');
+    const linkInputs = ['OP', 'MID', 'ED'].map((ph, idx) => {
+      const lab = el('label', ph);
+      const inp = el('input');
+      inp.type = 'number';
+      inp.min = '1';
+      inp.value = init.linkTurnCounts?.[idx] ?? 4;
+      lab.append(inp);
+      linkGrid.append(lab);
+      return inp;
+    });
+    linkWrap.append(linkGrid);
+    const syncLinkVisibility = () => { linkWrap.hidden = typeSel.value !== 'linkContest'; };
+    typeSel.onchange = syncLinkVisibility;
+    syncLinkVisibility();
+
+    const effLab = el('label', '场地效果脚本（Gakumas Engine 语法，可留空）');
+    const effArea = el('textarea');
+    effArea.rows = 4;
+    effArea.placeholder = '例如：at:cardUsed[active] { score+=10; limit:3 }';
+    try {
+      effArea.value = Array.isArray(init.effects) && init.effects.length ? serializeEffectSequence(init.effects) : '';
+    } catch {
+      effArea.value = '';
+    }
+    effLab.append(effArea);
+
+    const errBox = el('p', '', 'custom-err');
+    const submitBtn = el('button', '应用自定义舞台');
+    submitBtn.type = 'submit';
+
+    form.append(row1, tc.wrap, ft.wrap, cr.wrap, linkWrap, effLab, errBox, submitBtn);
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      errBox.textContent = '';
+      const turnCounts = {
+        vocal: Math.max(0, parseInt(tc.inputs.vocal.value, 10) || 0),
+        dance: Math.max(0, parseInt(tc.inputs.dance.value, 10) || 0),
+        visual: Math.max(0, parseInt(tc.inputs.visual.value, 10) || 0),
+      };
+      const totalTurns = turnCounts.vocal + turnCounts.dance + turnCounts.visual;
+      if (totalTurns < 1) {
+        errBox.textContent = '请至少设置 1 个回合。';
+        return;
+      }
+      const firstTurns = {
+        vocal: Math.max(0, parseFloat(ft.inputs.vocal.value) || 0),
+        dance: Math.max(0, parseFloat(ft.inputs.dance.value) || 0),
+        visual: Math.max(0, parseFloat(ft.inputs.visual.value) || 0),
+      };
+      const criteria = {
+        vocal: Math.max(0, parseFloat(cr.inputs.vocal.value) || 0),
+        dance: Math.max(0, parseFloat(cr.inputs.dance.value) || 0),
+        visual: Math.max(0, parseFloat(cr.inputs.visual.value) || 0),
+      };
+      const linkTurnCounts = linkInputs.map((i) => Math.max(1, parseInt(i.value, 10) || 1));
+      if (typeSel.value === 'linkContest' && linkTurnCounts.reduce((a, b) => a + b, 0) !== totalTurns) {
+        errBox.textContent = `Link 各阶段回合之和必须等于总回合数（当前 ${totalTurns}）。`;
+        return;
+      }
+      let effects = [];
+      const rawEff = effArea.value.trim();
+      if (rawEff) {
+        try {
+          effects = deserializeEffectSequence(rawEff);
+          if (!Array.isArray(effects)) throw new Error('未能解析出有效效果');
+        } catch (err) {
+          errBox.textContent = '场地效果语法错误：' + (err?.message || String(err));
+          return;
+        }
+      }
+      stageDialog.close();
+      stagePickCb?.({
+        stageId: 'custom',
+        customStage: {
+          type: typeSel.value,
+          plan: planSel.value,
+          season: 56,
+          turnCounts,
+          firstTurns,
+          criteria,
+          linkTurnCounts: typeSel.value === 'linkContest' ? linkTurnCounts : [],
+          effects,
+        },
+      });
+    };
+    container.append(form);
+  }
+
+  function openStageModal(currentStage, loadout, onPick) {
+    stageCurrent = currentStage;
+    stageLoadout = loadout;
+    stagePickCb = onPick;
+    stageTab = currentStage?.id === 'custom' ? 'custom' : (currentStage?.type || 'contest');
+    renderStageDialog();
+    stageDialog.showModal();
+  }
+
+  // ---------------- 2. 选卡 / 选道具 / 选饮料 + 自定义强化（加豆）合一弹窗 ----------------
+  const pickerDialog = document.getElementById('picker');
+  let pickerState = null;
+
+  function openEntityPicker({ kind, currentId, currentCust, stagePlan, activeIdolId, onPick, onCustomize }) {
+    pickerState = {
+      kind, // 'skillCard' | 'pItem' | 'pDrink'
+      currentId: currentId || 0,
+      currentCust: currentCust ? { ...currentCust } : {},
+      stagePlan: stagePlan || 'free',
+      filterPlan: stagePlan && stagePlan !== 'free' ? stagePlan : 'all',
+      filterIdol: activeIdolId || 0,
+      filterSource: 'all',
+      filterUpgrade: 'all',
+      search: '',
+      onPick,
+      onCustomize,
+    };
+    document.getElementById('pickerTitle').textContent =
+      kind === 'pItem' ? '选择 P 道具' : kind === 'pDrink' ? '选择 P 饮料' : '选择技能卡 & 自定义强化（加豆）';
+    const searchInput = document.getElementById('search');
+    searchInput.value = '';
+    searchInput.oninput = () => {
+      pickerState.search = searchInput.value.normalize('NFKC').trim().toLowerCase();
+      renderPickerChoices();
+    };
+    renderPickerCustomizer();
+    renderPickerFilters();
+    renderPickerChoices();
+    pickerDialog.showModal();
+    searchInput.focus();
+  }
+
+  function renderPickerCustomizer() {
+    const host = document.getElementById('pickerCustomizer');
+    host.replaceChildren();
+    if (!pickerState || pickerState.kind !== 'skillCard' || !pickerState.currentId || !pickerState.onCustomize) {
+      host.hidden = true;
+      return;
+    }
+    const card = SkillCards.getById(pickerState.currentId);
+    const c11nIds = Array.isArray(card?.availableCustomizations) ? card.availableCustomizations : [];
+    if (!card || !c11nIds.length) {
+      host.hidden = true;
+      return;
+    }
+    host.hidden = false;
+    const totalBeans = beanCountOf(pickerState.currentCust);
+    const head = el('div', '', 'picker-cust-head');
+    head.append(
+      el('strong', `当前卡加豆：${card.name}`),
+      el('span', `已用 ${totalBeans} / ${MAX_BEANS} 豆（${totalBeans ? '带豆' : '不带豆'}）`, 'sub')
+    );
+    const resetBtn = el('button', '清空（不带豆）', 'secondary mini-btn');
+    resetBtn.type = 'button';
+    resetBtn.disabled = totalBeans === 0;
+    resetBtn.onclick = () => {
+      pickerState.currentCust = {};
+      pickerState.onCustomize({});
+      renderPickerCustomizer();
+    };
+    head.append(resetBtn);
+    host.append(head);
+
+    const list = el('div', '', 'cust-list compact');
+    for (const cid of c11nIds) {
+      const def = Customizations.getById(cid);
+      if (!def) continue;
+      const lv = Number(pickerState.currentCust[cid]) || 0;
+      const row = el('div', '', 'cust-row');
+      const info = el('div', '', 'cust-info');
+      info.append(el('strong', custZhName(def)), el('span', `${def.name} · 上限 ${def.max} 级`));
+      const stepper = el('div', '', 'cust-stepper');
+      const minus = el('button', '−', 'secondary');
+      minus.type = 'button';
+      minus.disabled = lv <= 0;
+      minus.onclick = () => {
+        if (lv <= 1) delete pickerState.currentCust[cid];
+        else pickerState.currentCust[cid] = lv - 1;
+        pickerState.onCustomize({ ...pickerState.currentCust });
+        renderPickerCustomizer();
+      };
+      const plus = el('button', '+');
+      plus.type = 'button';
+      plus.disabled = lv >= def.max || totalBeans >= MAX_BEANS;
+      plus.onclick = () => {
+        pickerState.currentCust[cid] = lv + 1;
+        pickerState.onCustomize({ ...pickerState.currentCust });
+        renderPickerCustomizer();
+      };
+      stepper.append(minus, el('b', `${lv}/${def.max}`), plus);
+      row.append(info, stepper);
+      list.append(row);
+    }
+    host.append(list);
+  }
+
+  function renderPickerFilters() {
+    const host = document.getElementById('pickerFilters');
+    host.replaceChildren();
+    if (!pickerState) return;
+
+    // 1. 流派筛选
+    const planGrp = el('div', '', 'filter-group');
+    for (const [val, label] of [['all', '全部流派'], ['sense', '感性'], ['logic', '理性'], ['anomaly', '非凡'], ['free', '自由']]) {
+      const btn = el('button', label, 'filter-chip' + (pickerState.filterPlan === val ? ' active' : ''));
+      btn.type = 'button';
+      btn.onclick = () => {
+        pickerState.filterPlan = val;
+        renderPickerFilters();
+        renderPickerChoices();
+      };
+      planGrp.append(btn);
+    }
+    host.append(planGrp);
+
+    // 2. 来源筛选（技能卡/道具）
+    if (pickerState.kind !== 'pDrink') {
+      const srcGrp = el('div', '', 'filter-group');
+      const sources = pickerState.kind === 'skillCard'
+        ? [['all', '全部来源'], ['produce', '育成'], ['pIdol', '固有'], ['support', '支援'], ['default', '基本卡']]
+        : [['all', '全部来源'], ['produce', '育成'], ['pIdol', '固有'], ['support', '支援']];
+      for (const [val, label] of sources) {
+        const btn = el('button', label, 'filter-chip' + (pickerState.filterSource === val ? ' active' : ''));
+        btn.type = 'button';
+        btn.onclick = () => {
+          pickerState.filterSource = val;
+          renderPickerFilters();
+          renderPickerChoices();
+        };
+        srcGrp.append(btn);
+      }
+      host.append(srcGrp);
+    }
+
+    // 3. 强化 / 加豆形态筛选（仅技能卡）
+    if (pickerState.kind === 'skillCard') {
+      const upGrp = el('div', '', 'filter-group');
+      for (const [val, label] of [['all', '全部形态'], ['plus', '仅 + 强化'], ['beanable', '仅可加豆'], ['base', '仅未强化']]) {
+        const btn = el('button', label, 'filter-chip' + (pickerState.filterUpgrade === val ? ' active' : ''));
+        btn.type = 'button';
+        btn.onclick = () => {
+          pickerState.filterUpgrade = val;
+          renderPickerFilters();
+          renderPickerChoices();
+        };
+        upGrp.append(btn);
+      }
+      host.append(upGrp);
+    }
+
+    // 4. 偶像筛选（全部 15 位偶像，选中后固有卡/固有道具只显示该偶像）
+    if (pickerState.kind !== 'pDrink') {
+      const idolWrap = el('div', '', 'idol-filter-bar');
+      const allBtn = el('button', '全部偶像', 'filter-chip' + (pickerState.filterIdol === 0 ? ' active' : ''));
+      allBtn.type = 'button';
+      allBtn.onclick = () => {
+        pickerState.filterIdol = 0;
+        renderPickerFilters();
+        renderPickerChoices();
+      };
+      idolWrap.append(allBtn);
+      for (const idol of allIdols) {
+        const btn = el('button', '', 'idol-chip' + (pickerState.filterIdol === idol.id ? ' active' : ''));
+        btn.type = 'button';
+        btn.title = idol.name;
+        btn.append(iconImg('idol', idol.id), el('span', idol.name.split(' ').pop()));
+        btn.onclick = () => {
+          pickerState.filterIdol = pickerState.filterIdol === idol.id ? 0 : idol.id;
+          renderPickerFilters();
+          renderPickerChoices();
+        };
+        idolWrap.append(btn);
+      }
+      host.append(idolWrap);
+    }
+  }
+
+  function renderPickerChoices() {
+    if (!pickerState) return;
+    const { kind, filterPlan, filterIdol, filterSource, filterUpgrade, search, currentId } = pickerState;
+    let rawList = kind === 'pItem'
+      ? PItems.getAll().filter((x) => !hiddenItems.has(x.id) && x.mode === 'stage')
+      : kind === 'pDrink'
+        ? PDrinks.getAll()
+        : SkillCards.getAll().filter((x) => !hiddenCards.has(x.id));
+
+    const filtered = rawList.filter((item) => {
+      if (filterPlan !== 'all') {
+        if (filterPlan === 'free') {
+          if (item.plan !== 'free') return false;
+        } else if (item.plan && item.plan !== 'free' && item.plan !== filterPlan) {
+          return false;
+        }
+      }
+      if (kind !== 'pDrink' && filterSource !== 'all' && item.sourceType !== filterSource) return false;
+      if (kind !== 'pDrink' && filterIdol && item.pIdolId) {
+        const pi = pIdolById.get(Number(item.pIdolId));
+        if (pi && pi.idolId !== filterIdol) return false;
+      }
+      if (kind === 'skillCard') {
+        if (filterUpgrade === 'plus' && !item.upgraded) return false;
+        if (filterUpgrade === 'base' && item.upgraded) return false;
+        if (filterUpgrade === 'beanable' && !(Array.isArray(item.availableCustomizations) && item.availableCustomizations.length)) return false;
+      }
+      if (!search) return true;
+      const pi = item.pIdolId ? pIdolById.get(Number(item.pIdolId)) : null;
+      const idol = pi ? idolById.get(pi.idolId) : null;
+      return (
+        String(item.name || '').normalize('NFKC').toLowerCase().includes(search) ||
+        (pi?.title && pi.title.normalize('NFKC').toLowerCase().includes(search)) ||
+        (idol?.name && idol.name.normalize('NFKC').toLowerCase().includes(search)) ||
+        (item.rarity && item.rarity.toLowerCase() === search) ||
+        String(item.id) === search
+      );
+    });
+
+    // 排序：选中特定偶像时将其固有卡置顶，再按稀有度、+形态、ID 降序
+    filtered.sort((a, b) => {
+      if (filterIdol) {
+        const aSig = a.sourceType === 'pIdol' ? 1 : 0;
+        const bSig = b.sourceType === 'pIdol' ? 1 : 0;
+        if (aSig !== bSig) return bSig - aSig;
+      }
+      const ra = RARITY_RANK[a.rarity] ?? 0;
+      const rb = RARITY_RANK[b.rarity] ?? 0;
+      if (ra !== rb) return rb - ra;
+      if (Boolean(a.upgraded) !== Boolean(b.upgraded)) return a.upgraded ? -1 : 1;
+      return b.id - a.id;
+    });
+
+    document.getElementById('pickerCount').textContent = `共 ${filtered.length} 项（无截断，全部可浏览）`;
+
+    const frag = document.createDocumentFragment();
+    const clearBtn = el('button', '清空此槽', 'secondary choice-clear');
+    clearBtn.type = 'button';
+    clearBtn.onclick = () => {
+      pickerState.onPick(0);
+      pickerDialog.close();
+    };
+    frag.append(clearBtn);
+
+    for (const item of filtered) {
+      const btn = el('button', '', 'secondary' + (item.id === currentId ? ' choice-selected' : ''));
+      btn.type = 'button';
+      const pi = item.pIdolId ? pIdolById.get(Number(item.pIdolId)) : null;
+      btn.append(iconImg(kind, item.id, pi?.idolId || filterIdol), el('span', item.name));
+      const tags = el('div', '', 'choice-tags');
+      if (item.rarity) tags.append(el('span', item.rarity, 'choice-tag'));
+      if (item.sourceType && SOURCE_LABELS[item.sourceType]) {
+        tags.append(el('span', SOURCE_LABELS[item.sourceType], 'choice-tag'));
+      }
+      if (Array.isArray(item.availableCustomizations) && item.availableCustomizations.length) {
+        tags.append(el('span', '可加豆', 'choice-tag bean'));
+      }
+      if (tags.childElementCount) btn.append(tags);
+      if (pi) {
+        const idol = idolById.get(pi.idolId);
+        btn.append(el('span', `${idol?.name || ''} ${pi.title}`.trim(), 'choice-sub'));
+      }
+      btn.onclick = () => {
+        pickerState.onPick(item.id);
+        pickerDialog.close();
+      };
+      frag.append(btn);
+    }
+    document.getElementById('choices').replaceChildren(frag);
+  }
+
+  // ---------------- 3. 体力计算器弹窗 ----------------
+  const staminaDialog = document.getElementById('staminaDialog');
+  let staminaCtx = null;
+
+  function openStaminaModal(memories, onApply) {
+    const valid = memories.map((m) => ({
+      ...m,
+      pIdol: m.pIdolId ? PIdols.getById(m.pIdolId) : null,
+      settings: {
+        trainingRank: 6,
+        awakeningRank: 4,
+        affectionLevel: 37,
+        trueEndScenarios: m.pIdolId ? getAvailableTrueEndScenarios(PIdols.getById(m.pIdolId)) : [],
+        senseiLevels: [60, 0],
+      },
+    }));
+    staminaCtx = { memories: valid, activeTab: 0, onApply };
+    renderStaminaModal();
+    staminaDialog.showModal();
+  }
+
+  function renderStaminaModal() {
+    const body = document.getElementById('staminaBody');
+    body.replaceChildren();
+    if (!staminaCtx) return;
+    const { memories, activeTab, onApply } = staminaCtx;
+
+    if (memories.length > 1) {
+      const tabs = el('div', '', 'filter-group');
+      memories.forEach((m, i) => {
+        const btn = el('button', `回忆 ${m.index + 1} (${Math.round(m.multiplier * 100)}%)`, 'filter-chip' + (activeTab === i ? ' active' : ''));
+        btn.type = 'button';
+        btn.onclick = () => {
+          staminaCtx.activeTab = i;
+          renderStaminaModal();
+        };
+        tabs.append(btn);
+      });
+      body.append(tabs);
+    }
+
+    const breakdowns = memories.map((m) => (m.pIdol ? getMemoryStaminaBreakdown({ pIdol: m.pIdol, ...m.settings }) : null));
+    const contribs = getLoadoutStaminaContributions(breakdowns.map((b) => b?.total), memories.map((m) => m.multiplier));
+    const total = contribs.some((v) => v == null) ? null : contribs.reduce((a, b) => a + b, 0);
+
+    const cur = memories[activeTab];
+    const curBd = breakdowns[activeTab];
+    if (!cur?.pIdol) {
+      body.append(el('p', '请先在该回忆中放入至少 1 张含偶像指向的固有 P 道具或固有技能卡。', 'sub'));
+    } else {
+      const idol = idolById.get(cur.pIdol.idolId);
+      const titleRow = el('div', '', 'heading');
+      titleRow.append(
+        el('strong', `${idol?.name || ''} — ${cur.pIdol.title}`),
+        curBd ? el('span', `贡献 ${Math.floor(curBd.total * cur.multiplier)} 体力`, 'tag') : el('span', '暂无数据', 'tag')
+      );
+      body.append(titleRow);
+
+      if (curBd) {
+        const makeChips = (label, opts, currentVal, onChange) => {
+          const sec = el('div', '', 'stamina-field');
+          sec.append(el('span', label, 'sub'));
+          const grp = el('div', '', 'filter-group');
+          for (const opt of opts) {
+            const btn = el('button', opt.label, 'filter-chip' + (opt.value === currentVal ? ' active' : ''));
+            btn.type = 'button';
+            btn.onclick = () => { onChange(opt.value); renderStaminaModal(); };
+            grp.append(btn);
+          }
+          sec.append(grp);
+          return sec;
+        };
+
+        body.append(
+          makeChips('特训阶段', Array.from({ length: 8 }, (_, v) => ({ value: v, label: String(v) })), cur.settings.trainingRank, (v) => { cur.settings.trainingRank = v; }),
+          makeChips('才能开花阶段', Array.from({ length: 5 }, (_, v) => ({ value: v, label: String(v) })), cur.settings.awakeningRank, (v) => { cur.settings.awakeningRank = v; }),
+          makeChips('亲爱度', AFFECTION_RANGES, cur.settings.affectionLevel, (v) => { cur.settings.affectionLevel = v; })
+        );
+
+        const teSec = el('div', '', 'stamina-field');
+        teSec.append(el('span', '已达成的 True End', 'sub'));
+        const teGrp = el('div', '', 'filter-group');
+        const availTe = getAvailableTrueEndScenarios(cur.pIdol);
+        for (const [key, lb] of TRUE_END_SCENARIOS) {
+          const ok = availTe.includes(key);
+          const on = cur.settings.trueEndScenarios.includes(key);
+          const btn = el('button', lb, 'filter-chip' + (on ? ' active' : ''));
+          btn.type = 'button';
+          btn.disabled = !ok;
+          btn.onclick = () => {
+            cur.settings.trueEndScenarios = on
+              ? cur.settings.trueEndScenarios.filter((x) => x !== key)
+              : [...cur.settings.trueEndScenarios, key];
+            renderStaminaModal();
+          };
+          teGrp.append(btn);
+        }
+        teSec.append(teGrp);
+        body.append(teSec);
+
+        const senseiSec = el('div', '', 'stamina-field');
+        senseiSec.append(el('span', '朝里老师支援卡', 'sub'));
+        const sGrid = el('div', '', 'custom-grid-2');
+        [0, 1].forEach((idx) => {
+          const lab = el('label', `老师卡 ${idx + 1}`);
+          const sel = el('select');
+          for (const opt of SENSEI_LEVELS) sel.add(new Option(opt.label, String(opt.value)));
+          sel.value = String(cur.settings.senseiLevels[idx]);
+          sel.onchange = () => { cur.settings.senseiLevels[idx] = Number(sel.value); renderStaminaModal(); };
+          lab.append(sel);
+          sGrid.append(lab);
+        });
+        senseiSec.append(sGrid);
+        body.append(senseiSec);
+
+        body.append(el('p', `明细：基础 ${curBd.base} + 特训 ${curBd.training} + 开花 ${curBd.awakening} + 亲爱 ${curBd.affection} + TE ${curBd.trueEnd} + 老师 ${curBd.sensei} = ${curBd.total}`, 'sub'));
+      }
+    }
+
+    if (total != null) {
+      const footer = el('div', '', 'stamina-footer');
+      footer.append(el('strong', `预计合计体力：${total}`));
+      const applyBtn = el('button', `填入 ${total} 体力`);
+      applyBtn.type = 'button';
+      applyBtn.onclick = () => {
+        onApply(total);
+        staminaDialog.close();
+      };
+      footer.append(applyBtn);
+      body.append(footer);
+    }
+  }
+
+  // ---------------- 4. 手动模式交互弹窗（选卡决策 / 校准手牌 / 校准数值） ----------------
+  const manualDialog = document.getElementById('manualModal');
+
+  function openManualSelectionModal(decision, idolId, onResolve) {
+    const title = DECISION_TITLE_ZH[decision.type] || '选择技能卡';
+    document.getElementById('manualModalTitle').textContent = `${title}（${decision.optional ? '最多 ' : ''}${decision.num} 张）`;
+    const body = document.getElementById('manualModalBody');
+    const chosen = new Set();
+
+    const render = () => {
+      body.replaceChildren();
+      const grid = el('div', '', 'manual-pick-grid');
+      const cardMap = decision.state[S.cardMap];
+      decision.cards.forEach((cardIdx) => {
+        const entry = cardMap[cardIdx];
+        const card = entry ? SkillCards.getById(entry.id) : null;
+        const btn = el('button', '', 'secondary' + (chosen.has(cardIdx) ? ' choice-selected' : ''));
+        btn.type = 'button';
+        if (card) btn.append(iconImg('skillCard', card.id, idolId), el('span', card.name));
+        else btn.append(el('span', `#${cardIdx}`));
+        btn.onclick = () => {
+          if (chosen.has(cardIdx)) chosen.delete(cardIdx);
+          else if (chosen.size < decision.num) chosen.add(cardIdx);
+          render();
+        };
+        grid.append(btn);
+      });
+      const confirmBtn = el('button', `确认选择（${chosen.size}/${decision.num}）`);
+      confirmBtn.type = 'button';
+      confirmBtn.disabled = !decision.optional && chosen.size !== decision.num;
+      confirmBtn.onclick = () => {
+        manualDialog.close();
+        onResolve([...chosen]);
+      };
+      body.append(grid, confirmBtn);
+    };
+    render();
+    manualDialog.showModal();
+  }
+
+  function openSetHandModal(state, idolId, onApply) {
+    const maxHand = state[S.handCards].length || 5;
+    document.getElementById('manualModalTitle').textContent = `将手牌设为游戏中的手牌（最多 ${maxHand} 张）`;
+    const body = document.getElementById('manualModalBody');
+    const chosen = new Set(state[S.handCards]);
+    const piles = [
+      ['当前手牌', state[S.handCards]],
+      ['牌堆', state[S.deckCards]],
+      ['弃牌堆', state[S.discardedCards]],
+    ];
+    const render = () => {
+      body.replaceChildren();
+      const cardMap = state[S.cardMap];
+      for (const [label, list] of piles) {
+        if (!list.length) continue;
+        body.append(el('p', `${label} (${list.length})`, 'slot-label'));
+        const grid = el('div', '', 'manual-pick-grid');
+        for (const cardIdx of list) {
+          const card = SkillCards.getById(cardMap[cardIdx]?.id);
+          const btn = el('button', '', 'secondary' + (chosen.has(cardIdx) ? ' choice-selected' : ''));
+          btn.type = 'button';
+          if (card) btn.append(iconImg('skillCard', card.id, idolId), el('span', card.name));
+          btn.onclick = () => {
+            if (chosen.has(cardIdx)) chosen.delete(cardIdx);
+            else if (chosen.size < maxHand) chosen.add(cardIdx);
+            render();
+          };
+          grid.append(btn);
+        }
+        body.append(grid);
+      }
+      const ok = el('button', `应用手牌（${chosen.size}/${maxHand}）`);
+      ok.type = 'button';
+      ok.disabled = chosen.size === 0;
+      ok.onclick = () => {
+        manualDialog.close();
+        onApply([...chosen]);
+      };
+      body.append(ok);
+    };
+    render();
+    manualDialog.showModal();
+  }
+
+  function openSetValuesModal(state, plan, maxStamina, onApply) {
+    document.getElementById('manualModalTitle').textContent = '将数值设为游戏中的数值';
+    const body = document.getElementById('manualModalBody');
+    body.replaceChildren();
+    const fields = [...SET_VALUE_FIELDS.all, ...(SET_VALUE_FIELDS[plan] || [])];
+    const form = el('form', '', 'custom-stage-form');
+    const inputs = {};
+    for (const field of fields) {
+      const lab = el('label', STAGE_FIELD_ZH[field] || field);
+      if (field === 'stance') {
+        const sel = el('select');
+        for (const [k, lb] of Object.entries(STANCE_ZH)) sel.add(new Option(lb, k));
+        sel.value = state[S.stance] || 'none';
+        lab.append(sel);
+        inputs[field] = sel;
+      } else {
+        const inp = el('input');
+        inp.type = 'number';
+        inp.min = '0';
+        if (field === 'stamina') inp.max = String(maxStamina);
+        inp.value = String(Math.floor(state[S[field]] ?? 0));
+        lab.append(inp);
+        inputs[field] = inp;
+      }
+      form.append(lab);
+    }
+    const ok = el('button', '应用数值');
+    ok.type = 'submit';
+    form.append(ok);
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const out = {};
+      for (const [field, ctrl] of Object.entries(inputs)) {
+        out[field] = field === 'stance' ? ctrl.value : Number(ctrl.value);
+      }
+      manualDialog.close();
+      onApply(out);
+    };
+    body.append(form);
+    manualDialog.showModal();
+  }
+
+  // 绑定基础关闭按钮
+  document.getElementById('closeStageDialog').onclick = () => stageDialog.close();
+  document.getElementById('closePicker').onclick = () => pickerDialog.close();
+  document.getElementById('closeStamina').onclick = () => staminaDialog.close();
+  document.getElementById('closeManualModal').onclick = () => manualDialog.close();
+
+  return {
+    openStageModal,
+    openEntityPicker,
+    openStaminaModal,
+    openManualSelectionModal,
+    openSetHandModal,
+    openSetValuesModal,
+  };
+}

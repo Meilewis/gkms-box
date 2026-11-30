@@ -1179,15 +1179,15 @@ test('回归：adminAuth/isAdmin 绕过、quote 隔离、@自己+@他人 拦截�
   assert.ok(ctx.logs.warn.some((w) => w.includes('解码已绑定数据失败')));
 
   // 5. solveBestHifDeck 抛出异常时必须捕获、退还冷却并返回兜底提示
-  const HifPlanner = require(path.join(ROOT, 'koishi-plugin', 'hif-planner.js'));
+  const { HifWorker } = require(path.join(ROOT, 'koishi-plugin', 'hif-worker.js'));
   let throwOnce = true;
-  const origSolve = HifPlanner.solveBestHifDeck;
-  t.mock.method(HifPlanner, 'solveBestHifDeck', (...args) => {
+  const origSolve = HifWorker.prototype.solve;
+  t.mock.method(HifWorker.prototype, 'solve', function (...args) {
     if (throwOnce) {
       throwOnce = false;
       throw new Error('unexpected solver failure');
     }
-    return origSolve(...args);
+    return origSolve.apply(this, args);
   });
   await db.upsert('gkms_box_binding', [
     {
@@ -1349,8 +1349,28 @@ test('更新支援卡表: 权限隔离、路径越界拦截、端到端热重载
   assert.match(corruptRes.ret.attrs.content, /HIF 公式与黑话图未被修改/);
   assert.deepEqual(fs.readFileSync(path.join(dataSub, 'hif_cards.json')), prevHifBytes);
 
+  const supportPath = path.join(dataSub, 'support.json');
+  const priorSupport = fs.readFileSync(supportPath);
+  const upstream = t.mock.method(HifXlsxImporter, 'fetchUpstreamCatalog', async () => ({
+    support: JSON.parse(priorSupport).reverse(),
+    cidol: JSON.parse(fs.readFileSync(path.join(dataSub, 'cidol.json'))),
+  }));
+  const rejected = await ctx.dispatch(createSession('更新支援卡表', { userId: 'admin-u1' }));
+  assert.match(rejected.ret.attrs.content, /HIF 公式与黑话图未被修改/);
+  assert.deepEqual(fs.readFileSync(supportPath), priorSupport);
+  upstream.mock.restore();
+
+  const newPath = path.join(dataSub, 'new.json');
+  await assert.rejects(Plugin.writeJsonBatchWithRollback([
+    [supportPath, []],
+    [newPath, {}],
+    [path.join(supportPath, 'invalid-child.json'), {}],
+  ]));
+  assert.deepEqual(fs.readFileSync(supportPath), priorSupport);
+  assert.equal(fs.existsSync(newPath), false);
+
   // 4. 若本地存在真实 11.27 xlsx，测试完整端到端热更新与上游失败脱敏降级
-  const realXlsx = 'D:\\BaiduNetdiskDownload\\chromedownload\\支援卡-11.27新卡实装.xlsx';
+  const realXlsx = process.env.GKMS_TEST_XLSX || 'D:\\BaiduNetdiskDownload\\chromedownload\\支援卡-11.27新卡实装.xlsx';
   if (fs.existsSync(realXlsx)) {
     fs.copyFileSync(realXlsx, xlsxTarget);
 

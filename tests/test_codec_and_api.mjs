@@ -162,6 +162,12 @@ test('兼容 Box导出器 旧版等级长码与带特训潜能后缀的 P 卡长
   assert.equal(lowLvDec.format, 'level');
   assert.equal(lowLvDec.map['3-0000'], 0);
 
+  for (const level of [1, 2, 3, 4]) {
+    const decode = (raw) => WebCodec.decodeSupportBox(Buffer.from(raw).toString('base64'), supportByKey);
+    assert.equal(decode(`3-0000-${level}`).map['3-0000'], 0);
+    assert.equal(decode(`3-0-${level}`).map['3-0000'], level);
+  }
+
   // 3. 越界等级必须拒绝；普通突破码 3-0-5 依然拒绝
   assert.equal(WebCodec.decodeSupportBox(Buffer.from('3-0000-65').toString('base64'), supportByKey).ok, false);
   assert.equal(WebCodec.decodeSupportBox(Buffer.from('2-0000-55').toString('base64'), supportByKey).ok, false);

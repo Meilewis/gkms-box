@@ -3,66 +3,256 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>竞技场模拟 · GKMS Box</title>
-  <link rel="stylesheet" href="./arena.css?v=season-57-preview">
-  <script type="module" src="./arena.js?v=season-57-preview"></script>
+  <title>竞技场模拟器 · GKMS Box</title>
+  <link rel="stylesheet" href="./arena.css?v=20261130-v3">
+  <script type="module" src="./arena.js?v=20261130-v3"></script>
 </head>
 <body>
-  <header class="top"><div class="shell top-inner"><b class="brand"><span>◇</span> GKMS BOX</b><a class="button secondary" href="../">返回 BOX</a></div></header>
+  <header class="top">
+    <div class="shell top-inner">
+      <b class="brand"><span>◇</span> GKMS BOX · 竞技场模拟器</b>
+      <div class="top-actions">
+        <a class="button secondary mini-btn" href="../">返回 BOX</a>
+      </div>
+    </div>
+  </header>
+
   <main class="shell">
-    <div class="intro"><div><h1>竞技场模拟</h1><p>配置舞台与编成，在浏览器里模拟得分。</p></div><button type="button" id="example" class="secondary">载入示例编成</button></div>
+    <div class="intro">
+      <div>
+        <h1>竞技场模拟器</h1>
+        <p>完整支持全模式舞台、935 张技能卡与自定义加豆、体力/容量计算、单局出牌日志、分卡统计、参数优化与手动推演。</p>
+      </div>
+      <div class="intro-btns">
+        <button type="button" id="example" class="secondary">载入示例编成</button>
+        <button type="button" id="clearAll" class="secondary">清空编成</button>
+        <button type="button" id="copyUrl" class="secondary">复制编成 URL</button>
+      </div>
+    </div>
+
     <div class="layout">
       <form id="editor" class="panel editor">
+        <!-- 1. 舞台设置 -->
         <section class="stage">
-          <div class="heading"><h2>舞台设置</h2><span id="plan" class="tag"></span></div>
-          <label class="stage-select">赛季与舞台<select id="stage"></select></label>
+          <div class="heading">
+            <h2>舞台设置</h2>
+            <span id="plan" class="tag"></span>
+          </div>
+          <button type="button" id="stageBtn" class="stage-trigger">
+            <span id="stageTitle">加载中…</span>
+            <span class="sub">切换 / 自定义舞台 ▾</span>
+          </button>
           <div class="criteria" id="criteria" aria-hidden="true"></div>
           <details class="stage-environment" open>
-            <summary>场地环境</summary>
+            <summary>场地环境与回合信息</summary>
             <div id="stageEnvironment"></div>
           </details>
+
+          <!-- 培育考试专属面板：回合顺序、P饮料、开局体力 -->
+          <div id="examPanel" class="sub-panel" hidden>
+            <div class="sub-panel-row">
+              <span class="sub">考试回合顺序（点击切换属性）</span>
+              <div id="turnOrderBar" class="turn-order-bar"></div>
+            </div>
+            <div class="sub-panel-row">
+              <span class="sub">P 饮料（3 槽，留「自动」将在模拟前自动规划最优饮用回合）</span>
+              <div id="pDrinksRow" class="drinks-grid"></div>
+            </div>
+            <div class="sub-panel-row inline-field">
+              <label>考试开局体力（留空=满体力）<input id="startStamina" type="number" min="1" max="999" placeholder="最大体力"></label>
+            </div>
+          </div>
+
+          <!-- Link Contest 阶段切换 -->
+          <div id="linkTabs" class="link-tabs" hidden></div>
+
+          <!-- # / % 模式与支援加成 -->
+          <div id="modeRow" class="mode-row">
+            <div id="paramModeBtns" class="filter-group">
+              <button type="button" id="modeCount" class="filter-chip active"># 属性数值</button>
+              <button type="button" id="modePercent" class="filter-chip">% 直接倍率</button>
+            </div>
+            <label id="supportBonusWrap" class="inline-bonus">
+              <span>支援加成 %</span>
+              <input id="supportBonus" type="number" min="0" max="200" step="0.1" value="10" required>
+            </label>
+          </div>
+          <p id="percentNotice" class="sub notice-text" hidden>当前舞台类型请直接输入 Vo / Da / Vi 倍率百分比。</p>
+
+          <!-- 三维与体力 + 实时倍率 + 体力计算器 -->
           <div class="stats">
-            <label class="vo">声乐 Vo<input type="number" min="0" max="99999" value="2700" required></label>
-            <label class="da">舞蹈 Da<input type="number" min="0" max="99999" value="800" required></label>
-            <label class="vi">视觉 Vi<input type="number" min="0" max="99999" value="2000" required></label>
-            <label>体力<input type="number" min="1" max="999" value="50" required></label>
-            <label>支援加成 %<input type="number" min="0" max="100" step="0.1" value="10" required></label>
+            <label class="vo">声乐 Vo<input id="paramVo" type="number" min="0" max="99999" value="2700" required><small id="multVo" class="mult-tag">—</small></label>
+            <label class="da">舞蹈 Da<input id="paramDa" type="number" min="0" max="99999" value="800" required><small id="multDa" class="mult-tag">—</small></label>
+            <label class="vi">视觉 Vi<input id="paramVi" type="number" min="0" max="99999" value="2000" required><small id="multVi" class="mult-tag">—</small></label>
+            <label>
+              体力
+              <input id="paramStamina" type="number" min="1" max="999" value="50" required>
+              <button type="button" id="calcStaminaBtn" class="secondary mini-btn stamina-trigger">计算体力</button>
+            </label>
           </div>
         </section>
+
+        <!-- 2. 编成区（P 道具 + 可扩展多行 6 格技能卡 + 拖拽 + 容量 + 加豆） -->
         <section class="deck">
-          <div class="heading"><h2>编成</h2><span id="idol" class="sub"></span></div>
-          <div id="slots"></div>
+          <div class="heading">
+            <h2>编成（支持拖拽换位 · 点击加豆）</h2>
+            <div class="deck-meta">
+              <span id="idol" class="sub"></span>
+              <button type="button" id="clearBeans" class="secondary mini-btn">清空全部豆子</button>
+            </div>
+          </div>
+          <div id="pItemsHost"></div>
+          <div id="skillGroupsHost"></div>
+
+          <!-- 辅助折叠：容量范围表 & 自动带入的基本卡组 -->
+          <div class="subtools">
+            <details class="subtool-box">
+              <summary>回忆容量范围表（B ~ SSS+）</summary>
+              <div id="costRangesBody"></div>
+            </details>
+            <details class="subtool-box">
+              <summary>当前自动带入的基本卡组</summary>
+              <div id="defaultCardsBody" class="default-cards-grid"></div>
+            </details>
+          </div>
         </section>
+
+        <!-- 3. 运行模式控制（自动 / 手动） -->
         <section class="run">
-          <label>运行次数<select id="runs"><option>100</option><option selected>500</option><option>1000</option><option>2000</option><option>4000</option></select></label>
-          <button id="run" type="submit">开始模拟</button>
-          <button id="cancel" class="secondary" type="button" hidden>取消</button>
+          <div class="run-mode-bar">
+            <div class="filter-group">
+              <button type="button" id="stratAuto" class="filter-chip active">自动模拟</button>
+              <button type="button" id="stratManual" class="filter-chip">手动推演</button>
+            </div>
+            <label id="runsWrap">运行次数
+              <select id="runs">
+                <option value="100">100</option>
+                <option value="500" selected>500</option>
+                <option value="1000">1000</option>
+                <option value="2000">2000</option>
+                <option value="4000">4000</option>
+                <option value="10000">10000</option>
+              </select>
+            </label>
+            <label id="suggestWrap" class="check-label" hidden>
+              <input type="checkbox" id="showSuggest" checked>
+              <span>显示 AI 推荐与预期分</span>
+            </label>
+          </div>
+          <div class="run-actions">
+            <button id="run" type="submit">开始模拟</button>
+            <button id="cancel" class="secondary" type="button" hidden>取消</button>
+          </div>
           <progress id="progress" value="0" max="100" hidden></progress>
           <p id="status" role="status"></p>
         </section>
       </form>
+
+      <!-- 右侧：结果深度分析 / 手动推演 / 短码导入 -->
       <aside>
         <section class="panel result-panel">
           <div class="heading"><h2>模拟结果</h2><span class="tag" id="runLabel">待模拟</span></div>
-          <div id="empty">运行模拟后，这里会显示平均分、中位数和分数分布。</div>
+          <div id="empty">配置好编成后点击「开始模拟」或切换「手动推演」，此处会展示得分分布、回合曲线、单局日志与分卡统计。</div>
+
+          <!-- 自动模拟结果区 -->
           <div id="result" hidden>
-            <div class="summary"><div><span>平均分</span><strong id="mean"></strong></div><div><span>中位数</span><strong id="median"></strong></div></div>
-            <div id="chart" class="chart" role="img"></div><div id="range" class="range"></div>
+            <div class="summary summary-4">
+              <div><span>最低分</span><strong id="minScore">—</strong></div>
+              <div><span>平均分</span><strong id="mean">—</strong></div>
+              <div><span>中位分</span><strong id="median">—</strong></div>
+              <div><span>最高分</span><strong id="maxScore">—</strong></div>
+            </div>
+            <div id="chartArea" class="chart-area"></div>
             <p id="version" class="sub"></p>
-            <div class="actions"><button id="share">生成分享码</button><button id="image" class="secondary">预览结果图</button></div>
+            <div class="actions">
+              <button id="share" type="button">生成群短码</button>
+              <button id="image" class="secondary" type="button">预览结果图</button>
+              <button id="csvBtn" class="secondary" type="button">导出 CSV</button>
+              <button id="optimizeBtn" class="secondary" type="button">优化参数</button>
+            </div>
+            <p id="optimizeHint" role="status" class="sub"></p>
+            <p id="shareFeedback" role="status" class="sub"></p>
             <div id="shareBox" class="share-box" hidden>
-              <code id="code"></code><button id="copy" class="secondary">复制短码</button>
-              <button id="recommend" class="secondary">复制推荐指令</button>
-              <p class="sub">在群里 @Bot 并发送指令，由 Bot 校验管理员身份后录入本群推荐。</p>
+              <code id="code"></code>
+              <button id="copy" class="secondary" type="button">复制短码</button>
+              <button id="recommend" class="secondary" type="button">复制推荐指令</button>
+              <p class="sub">群内 @Bot 发送「竞技场出图 短码」可出图，管理员发送推荐指令可录入本群推荐。</p>
+            </div>
+            <div class="detail-section">
+              <div id="detailTabs" class="filter-group"></div>
+              <div id="detailPanel" class="detail-panel"></div>
             </div>
           </div>
+
+          <!-- 手动推演结果区 -->
+          <div id="manualPanel" class="manual-panel" hidden></div>
         </section>
-        <section class="panel import-panel"><h2>用短码打开</h2><form id="importForm"><label class="sr-only" for="importCode">竞技场短码</label><input id="importCode" placeholder="输入竞技场短码" required><button class="secondary">打开</button></form><p id="shareStatus" role="status" class="sub"></p></section>
+
+        <section class="panel import-panel">
+          <h2>用短码打开</h2>
+          <form id="importForm">
+            <label class="sr-only" for="importCode">竞技场短码</label>
+            <input id="importCode" placeholder="输入 a 开头的竞技场短码" required>
+            <button class="secondary" type="submit">打开</button>
+          </form>
+          <p id="shareStatus" role="status" class="sub"></p>
+        </section>
       </aside>
     </div>
-    <footer>模拟引擎和图标来自 <a href="https://github.com/gakumas-tools/gakumas-tools">Gakumas Tools</a> · <a href="./LICENSE.txt">引擎许可</a> · 非官方估算</footer>
+
+    <footer>
+      模拟引擎、数据与图标来自开源项目 <a href="https://github.com/gakumas-tools/gakumas-tools" target="_blank" rel="noopener">Gakumas Tools</a>（作者 risりす · <a href="https://gktools.ris.moe/zh-Hans/simulator" target="_blank" rel="noopener">原站链接</a> · <a href="./LICENSE.txt">BSD-3 许可</a>）· 非官方同好工具，仅供非营利交流
+    </footer>
   </main>
-  <dialog id="picker"><div class="heading"><h2 id="pickerTitle"></h2><button id="closePicker" class="secondary" type="button" aria-label="关闭">关闭</button></div><input id="search" type="search" placeholder="搜索日文卡名或道具名" aria-label="搜索编成素材"><div id="choices"></div></dialog>
-  <dialog id="imageDialog"><div class="heading"><h2>群聊出图预览</h2><form method="dialog"><button class="secondary">关闭</button></form></div><canvas id="resultImage" width="960" height="730" aria-label="竞技场结果图"></canvas><a id="download" class="button" download="gkms-arena.png">下载 PNG</a></dialog>
+
+  <!-- 弹窗 1：舞台选择与自定义 -->
+  <dialog id="stageDialog">
+    <div class="heading">
+      <h2>选择舞台</h2>
+      <button id="closeStageDialog" class="secondary" type="button">关闭</button>
+    </div>
+    <div id="stageTabs" class="picker-filters"></div>
+    <div id="stageModalBody"></div>
+  </dialog>
+
+  <!-- 弹窗 2：选卡/道具/饮料 + 自定义强化（加豆）合一弹窗 -->
+  <dialog id="picker">
+    <div class="heading">
+      <div><h2 id="pickerTitle"></h2><span id="pickerCount" class="sub"></span></div>
+      <button id="closePicker" class="secondary" type="button">关闭</button>
+    </div>
+    <div id="pickerCustomizer" class="picker-customizer" hidden></div>
+    <input id="search" type="search" placeholder="搜索日文名、偶像名/卡标题、稀有度或 ID" aria-label="搜索编成素材">
+    <div id="pickerFilters" class="picker-filters"></div>
+    <div id="choices"></div>
+  </dialog>
+
+  <!-- 弹窗 3：体力计算器 -->
+  <dialog id="staminaDialog">
+    <div class="heading">
+      <h2>体力计算器</h2>
+      <button id="closeStamina" class="secondary" type="button">关闭</button>
+    </div>
+    <div id="staminaBody" class="stamina-body"></div>
+  </dialog>
+
+  <!-- 弹窗 4：手动模式交互弹窗（选卡决策 / 校准手牌 / 校准数值） -->
+  <dialog id="manualModal">
+    <div class="heading">
+      <h2 id="manualModalTitle"></h2>
+      <button id="closeManualModal" class="secondary" type="button">取消</button>
+    </div>
+    <div id="manualModalBody" class="manual-modal-body"></div>
+  </dialog>
+
+  <!-- 弹窗 5：群聊出图预览 -->
+  <dialog id="imageDialog">
+    <div class="heading">
+      <h2>群聊出图预览</h2>
+      <form method="dialog"><button class="secondary">关闭</button></form>
+    </div>
+    <canvas id="resultImage" width="960" height="770" aria-label="竞技场结果图"></canvas>
+    <a id="download" class="button" download="gkms-arena.png">下载 PNG</a>
+  </dialog>
 </body>
 </html>

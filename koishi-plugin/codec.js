@@ -113,7 +113,7 @@
     // 兼容原版导出器按真实等级（如 3-0100-42）导出的旧版代码，同时保持 3-0-5 等非法突破值拦截
     const isLevelMode =
       parsed.some((p) => p.rawVal >= 10) ||
-      (parsed.every((p) => p.numRaw.length === 4) && parsed.some((p) => p.rawVal >= 5));
+      (parsed.every((p) => p.numRaw.length === 4) && parsed.some((p) => p.rawVal >= 5 || p.numRaw.startsWith('0')));
 
     const map = {};
     const items = [];

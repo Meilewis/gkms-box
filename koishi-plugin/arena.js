@@ -1,11 +1,34 @@
 'use strict';
 
-const { CODE_PATTERN, MAX_SNAPSHOT_BYTES, normalizeSnapshot } = require('./arena-snapshot');
+const { CODE_PATTERN, MAX_SNAPSHOT_BYTES, normalizeSnapshot, countCustomizations } = require('./arena-snapshot');
 
 const COLLECTION = 'gkms_arena_recommendation';
 const IMAGE_BASE = 'https://gkimg.ris.moe';
+const ICON_CACHE_MAX = 300;
+const META_CACHE_TTL_MS = 5 * 60 * 1000;
 const format = n => Number(n).toLocaleString('zh-CN');
 const stageName = stage => '第 ' + stage.season + ' 赛季 · 第 ' + stage.stage + ' 舞台';
+const beanDots = count => '●'.repeat(count) + '○'.repeat(Math.max(0, 3 - count));
+
+function totalBeansOf(snapshot) {
+  const groups = snapshot?.loadout?.customizationGroups;
+  if (!Array.isArray(groups)) return 0;
+  let sum = 0;
+  for (const row of groups) {
+    if (!Array.isArray(row)) continue;
+    for (const slot of row) sum += countCustomizations(slot);
+  }
+  return sum;
+}
+
+function safeParseSnapshot(raw) {
+  if (typeof raw !== 'string' || !raw) return null;
+  try {
+    return normalizeSnapshot(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
 
 async function boundedBody(response, limit) {
   if (!response.body || Number(response.headers.get('content-length')) > limit) throw new Error('响应过大或为空');
@@ -29,7 +52,7 @@ async function boundedBody(response, limit) {
   return Buffer.concat(chunks, size);
 }
 
-async function readIcon(id, isItem) {
+async function fetchIconDataUri(id, isItem) {
   if (!id) return '';
   const type = isItem ? 'p_items' : 'skill_cards';
   const variants = isItem ? [id] : [id, id + '_6'];
@@ -46,60 +69,101 @@ async function readIcon(id, isItem) {
       }
       await response.body?.cancel().catch(() => {});
     } catch {
-      // The caption still identifies this card when its upstream icon is unavailable.
+      // 上游图标不可用时保留卡片文字标识
     }
   }
   return '';
 }
 
-async function resultHtml(snapshot, code, escape) {
+function createIconLoader() {
+  const cached = new Map();
+  const pending = new Map();
+  return async function readIcon(id, isItem) {
+    if (!id) return '';
+    const key = Number(Boolean(isItem)) + ':' + id;
+    if (cached.has(key)) {
+      const hit = cached.get(key);
+      cached.delete(key);
+      cached.set(key, hit);
+      return hit;
+    }
+    if (pending.has(key)) return pending.get(key);
+    const task = fetchIconDataUri(id, isItem).then((dataUri) => {
+      pending.delete(key);
+      if (dataUri) {
+        cached.set(key, dataUri);
+        if (cached.size > ICON_CACHE_MAX) {
+          const oldest = cached.keys().next().value;
+          cached.delete(oldest);
+        }
+      }
+      return dataUri;
+    }, () => {
+      pending.delete(key);
+      return '';
+    });
+    pending.set(key, task);
+    return task;
+  };
+}
+
+async function resultHtml(snapshot, code, escape, readIcon) {
   const { loadout, names, result, stage } = snapshot;
-  const maxBin = Math.max(...result.bins);
+  const maxBin = Math.max(1, ...result.bins);
   const bins = result.bins.map(count => '<i style="height:' + Math.round(count / maxBin * 100) + '%"></i>').join('');
   const groups = [loadout.pItemIds, ...loadout.skillCardIdGroups];
   const labels = ['P 道具', '主回忆', '副回忆'];
-  const cache = new Map();
+  const totalBeans = totalBeansOf(snapshot);
   const deck = await Promise.all(groups.map(async (group, i) => {
     const entries = await Promise.all(group.map(async (id, slot) => {
-      if (!id) return '<div class="card"><span>空</span></div>';
-      const key = Number(i === 0) + ':' + id;
-      if (!cache.has(key)) cache.set(key, readIcon(id, i === 0));
-      const icon = await cache.get(key);
+      if (!id) return '<div class="card empty"><span>空</span></div>';
+      const icon = await readIcon(id, i === 0);
+      const beans = i > 0 ? countCustomizations(loadout.customizationGroups?.[i - 1]?.[slot]) : 0;
+      const beanBadge = beans > 0 ? '<em class="beans">' + beanDots(beans) + ' ' + beans + '豆</em>' : '';
       return '<div class="card">' + (icon ? '<img src="' + icon + '" alt="">' : '') +
-        '<span>' + escape(names[i][slot]) + '</span></div>';
+        '<div class="meta"><span>' + escape(names[i][slot]) + '</span>' + beanBadge + '</div></div>';
     }));
-    return '<h2>' + labels[i] + '</h2><div class="deck">' + entries.join('') + '</div>';
+    const cols = group.length;
+    return '<h2>' + labels[i] + '</h2><div class="deck" style="grid-template-columns:repeat(' + cols + ',minmax(0,1fr))">' + entries.join('') + '</div>';
   }));
   const [vo, da, vi, stamina] = loadout.params.map(format);
+  const beanTag = totalBeans > 0 ? '带豆 ' + totalBeans + ' 颗' : '无豆';
   return `<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><style>
     *{box-sizing:border-box}body{margin:0;font:18px/1.45 system-ui,"Noto Sans CJK SC",sans-serif;color:#eef3fb;background:#131a27}
-    main{background:linear-gradient(135deg,#233451,#131a27);padding:36px;min-height:620px}
-    h1{font-size:37px;margin:0}h2{font-size:18px;margin:15px 0 5px}p{margin:5px 0;color:#afc6e1}
-    .scores{display:flex;gap:20px;margin-top:17px}.scores div{flex:1;padding:10px 15px;background:#121c2b;border-radius:10px}
-    strong{font-size:32px;color:#b6dbff}.hist{display:grid;grid-template-columns:repeat(12,1fr);align-items:end;gap:8px;height:110px;margin:12px 0 0;border-bottom:1px solid #7490af}
-    i{display:block;background:#88c4ff;border-radius:4px 4px 0 0}.deck{display:flex;gap:7px}.card{display:flex;min-width:0;flex:0 1 20%;align-items:center;gap:5px;padding:6px;background:#182334;border-radius:8px;overflow-wrap:anywhere;font-size:13px}
-    img{width:40px;height:40px;flex:none;object-fit:contain}footer{margin-top:17px;font-size:14px;color:#afc6e1}
-  </style><main id="canvas-root"><h1>GKMS BOX · 竞技场模拟</h1><p>${stageName(stage)} · ${format(result.runs)} 次</p>
+    main{background:linear-gradient(135deg,#233451,#131a27);padding:34px;min-height:640px}
+    h1{font-size:36px;margin:0}h2{font-size:17px;margin:14px 0 6px;color:#cfe2f7}p{margin:5px 0;color:#afc6e1}
+    .scores{display:flex;gap:20px;margin-top:16px}.scores div{flex:1;padding:10px 15px;background:#121c2b;border-radius:10px}
+    strong{font-size:32px;color:#b6dbff}.hist{display:grid;grid-template-columns:repeat(12,1fr);align-items:end;gap:8px;height:106px;margin:12px 0 0;border-bottom:1px solid #7490af}
+    i{display:block;background:#88c4ff;border-radius:4px 4px 0 0}
+    .deck{display:grid;gap:7px}
+    .card{display:flex;min-width:0;align-items:center;gap:6px;padding:6px;background:#182334;border-radius:8px;overflow-wrap:anywhere;font-size:12px}
+    .card.empty{justify-content:center;color:#6f86a3;background:#141d2b}
+    .meta{display:flex;flex-direction:column;min-width:0;gap:2px}
+    .beans{font-style:normal;font-size:11px;font-weight:700;color:#fbbf24}
+    img{width:38px;height:38px;flex:none;object-fit:contain;border-radius:5px}
+    footer{margin-top:16px;font-size:14px;color:#afc6e1}
+  </style><main id="canvas-root"><h1>GKMS BOX · 竞技场模拟</h1><p>${stageName(stage)} · ${format(result.runs)} 次 · ${beanTag}</p>
   <div class="scores"><div>平均分<br><strong>${format(result.mean)}</strong></div><div>中位数<br><strong>${format(result.median)}</strong></div></div>
   <div class="hist">${bins}</div><p>${format(result.min)} ～ ${format(result.max)} 分</p>
   <p>Vo ${vo}　Da ${da}　Vi ${vi}　体力 ${stamina}　支援 +${format(Math.round(loadout.supportBonus * 1000) / 10)}%</p>
-  ${deck.join('')}<footer>网页模拟结果 · 非官方估算 · 引擎 ${escape(result.revision)} · ${escape(code)}</footer></main></html>`;
+  ${deck.join('')}<footer>网页模拟结果 · 引擎来源 Gakumas Tools (BSD-3) · ${escape(result.revision)} · ${escape(code)}</footer></main></html>`;
 }
 
 function parseArenaCommand(text) {
   return /^竞技场\s*(出图|推荐(?:添加|移除)?)(?:\s+([^\s]+))?$/i.exec(text);
 }
 
-function installArena(ctx, config, { canTriggerInSession, isAdminSession, textReply, imageReply, renderer, logger }) {
+function installArena(ctx, config, { canTriggerInSession, isAdminSession, textReply, imageReply, renderer, logger, getPendingCount }) {
   ctx.model.extend(COLLECTION, {
     key: 'string', scope: 'string', code: 'string', season: 'unsigned',
     addedAt: 'timestamp', snapshot: 'text',
   }, { primary: 'key' });
 
   const base = (config.apiBaseUrl || config.webUrl || '').trim().replace(/\/$/, '');
-  const web = (config.webUrl || config.apiBaseUrl || '').trim().replace(/\/$/, '');
   const groupScope = session => session.isDirect || !(session.guildId || session.channelId) ? '' :
     JSON.stringify([session.platform, session.guildId || session.channelId]);
+  const readIcon = createIconLoader();
+  let metaCache = { expiresAt: 0, value: null };
   let inFlight = 0;
 
   async function fetchJson(path, max = MAX_SNAPSHOT_BYTES) {
@@ -107,6 +171,16 @@ function installArena(ctx, config, { canTriggerInSession, isAdminSession, textRe
     if (response.status === 404) return null;
     if (!response.ok) throw new Error('竞技场服务暂不可用');
     return JSON.parse((await boundedBody(response, max)).toString('utf8'));
+  }
+
+  async function fetchMetaCached() {
+    const now = Date.now();
+    if (metaCache.value && now < metaCache.expiresAt) return metaCache.value;
+    const meta = await fetchJson('/arena/meta.json', 8192);
+    if (meta && Number.isSafeInteger(meta.currentSeason) && meta.currentSeason >= 1) {
+      metaCache = { expiresAt: now + META_CACHE_TTL_MS, value: meta };
+    }
+    return meta;
   }
 
   async function fetchSnapshot(code) {
@@ -129,15 +203,19 @@ function installArena(ctx, config, { canTriggerInSession, isAdminSession, textRe
     const key = JSON.stringify([scope, value]);
     try {
       if (action === '推荐') {
-        const meta = value ? null : await fetchJson('/arena/meta.json', 2048);
+        const meta = value ? null : await fetchMetaCached();
         const season = value ? Number(value) : meta?.currentSeason;
         if (!Number.isSafeInteger(season) || season < 1) return textReply('暂时无法确认当前赛季，请指定赛季号。');
         const rows = await ctx.database.get(COLLECTION, { scope, season }, { sort: { addedAt: 'desc' }, limit: 12 });
-        const entries = rows.map(row => ({ code: row.code, data: normalizeSnapshot(JSON.parse(row.snapshot)) })).filter(row => row.data);
+        const entries = rows.map(row => ({ code: row.code, data: safeParseSnapshot(row.snapshot) })).filter(row => row.data);
         entries.sort((a, b) => a.data.stage.stage - b.data.stage.stage);
         if (!entries.length) return textReply('本群第 ' + season + ' 赛季暂无推荐编成。');
-        const lines = entries.map(({ data, code }) => '舞台 ' + data.stage.stage + ' · 均分 ' +
-          format(data.result.mean) + ' · ' + format(data.result.runs) + ' 次 · ' + code);
+        const lines = entries.map(({ data, code }) => {
+          const beans = totalBeansOf(data);
+          const beanText = beans > 0 ? (beans + '豆') : '无豆';
+          return '舞台 ' + data.stage.stage + ' · 均分 ' + format(data.result.mean) + ' · ' +
+            format(data.result.runs) + ' 次 · ' + beanText + ' · ' + code;
+        });
         return textReply(['本群第 ' + season + ' 赛季推荐编成', ...lines, '发送「竞技场出图 <短码>」查看详情。'].join('\n'));
       }
       if (action === '推荐移除') {
@@ -156,19 +234,22 @@ function installArena(ctx, config, { canTriggerInSession, isAdminSession, textRe
         }], ['key']);
         return textReply('已录入本群推荐：' + stageName(snapshot.stage) + ' · ' + value);
       }
-      if (inFlight >= 2 || renderer.getPendingRenderCount() >= 4) return textReply('出图队列已满，请稍后再试。');
+      if (!ctx.puppeteer || typeof ctx.puppeteer.page !== 'function') {
+        return textReply('当前未启用 Puppeteer 渲染服务，暂无法生成竞技场结果图。');
+      }
+      const pending = typeof getPendingCount === 'function' ? getPendingCount() : renderer.getPendingRenderCount();
+      if (inFlight >= 2 || pending >= 4) return textReply('出图队列已满，请稍后再试。');
       inFlight++;
       try {
         const [row] = scope ? await ctx.database.get(COLLECTION, { key }) : [];
-        const snapshot = row ? normalizeSnapshot(JSON.parse(row.snapshot)) : await fetchSnapshot(value);
+        const snapshot = row ? (safeParseSnapshot(row.snapshot) || await fetchSnapshot(value)) : await fetchSnapshot(value);
         if (!snapshot) return textReply('未找到有效的竞技场短码。');
         const rendered = await renderer.renderArenaImage({
           getPage: () => ctx.puppeteer.page(),
-          html: await resultHtml(snapshot, value, renderer.escapeHtml),
+          html: await resultHtml(snapshot, value, renderer.escapeHtml, readIcon),
         });
         if (!rendered?.buffer || rendered.oversized) return textReply('结果图暂时无法生成。');
-        const link = web + '/arena/?code=' + value;
-        return imageReply(Buffer.from(rendered.buffer), link);
+        return imageReply(Buffer.from(rendered.buffer), value);
       } finally {
         inFlight--;
       }

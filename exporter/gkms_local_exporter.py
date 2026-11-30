@@ -2,7 +2,7 @@
 """《学园偶像大师》纯本地 BOX 代码导出器（仅适配 gkms-box / Koishi Bot）。
 
 特点：
-1. 完全纯离线运行，无任何联网上传或第三方服务请求；
+1. 本地导出长码，可手动上传两段卡片代码生成 Bot 短码；
 2. 支援卡码严格生成 `{rarity}-{num}-{breakLevel}`（0~4破）的 Base64，
    P 偶像码严格生成 `{char}-{rarity}-{3位num}` 的 Base64，与 gkms-box codec.js 100% 一致；
 3. 导出前自动备份游戏目录原有文件至 `.gkms_box_backup`，退出或停止时自动还原。
@@ -24,19 +24,22 @@ import threading
 import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
-APP_TITLE = "学马仕 BOX 本地导出器（gkms-box 专用纯离线版）"
+APP_TITLE = "学马仕 BOX 本地导出器（gkms-box 短码版）"
 DISCLAIMER_WAIT_SECONDS = 5
 DISCLAIMER_TEXT = """【一、使用风险与免责声明】
-1. 本工具为 100% 纯本地离线软件，不连接任何第三方网络服务器，也不会上传你的游戏账号或持有数据。
+1. 抓取和生成长码在本地进行。点击「生成短码」才会将 S 卡和 P 卡代码上传到你填写的短码服务；原始 JSON 不参与上传。
 2. 导出过程需要结束当前游戏进程，并在游戏目录临时放置代理 DLL（xinput9_1_0.dll 等）以在本地只读读取持有列表（不修改游戏内存与存档）。尽管不篡改游戏数据，仍属于非官方第三方插件加载行为，存在潜在违反游戏服务条款或触发检测的风险。
 3. 使用本软件产生的一切后果与风险均由使用者本人自行承担。导出前会自动将游戏目录原有文件备份至 `.gkms_box_backup`，使用完毕后请务必还原，勿长期保留临时文件进入游戏。
 
 【二、使用方法】
 1. 建议右键「以管理员身份运行」本工具，并确认上方「游戏目录」指向包含 gakumas.exe 的路径。
 2. 点击「开始导出（重启游戏并抓取）」，等待 DMM Game Player 拉起游戏并登录进入游戏主界面，软件会自动接收持有数据并生成适配 gkms-box / Koishi 机器人的绑定码。
-3. 点击支援卡与 P 偶像栏右侧的「复制绑定指令 (绑定 ...)」，直接粘贴发送给 QQ 机器人即可完成绑定。
+3. 填写 QQ 机器人的短码服务地址，点击「生成短码」，复制显示的绑定指令。也可以单独复制各栏的长码指令。
 4. 导出完成后请先退出游戏，再点击「停止并还原文件」（或直接关闭本软件）以恢复游戏目录原状。
 
 【三、来源声明、版权与侵删】
@@ -727,6 +730,44 @@ class DisclaimerDialog(tk.Toplevel):
         self.destroy()
 
 
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def short_code_endpoint(value: str) -> str:
+    parsed = urlsplit(value.strip())
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+            or parsed.query or parsed.fragment or parsed.path.rstrip("/") not in ("", "/api/binds")):
+        raise ValueError("请输入 Bot 使用的 HTTPS 域名或完整的 /api/binds 地址。")
+    return f"https://{parsed.netloc}/api/binds"
+
+
+def request_short_code(endpoint: str, support_code: str, cidol_code: str) -> str:
+    if not support_code and not cidol_code:
+        raise ValueError("当前没有可上传的卡片。")
+    body = json.dumps({"box": support_code, "cidol": cidol_code}).encode("utf-8")
+    request = Request(endpoint, data=body, method="POST", headers={
+        "Content-Type": "application/json", "Accept": "application/json",
+    })
+    try:
+        with build_opener(NoRedirect()).open(request, timeout=12) as response:
+            payload = json.loads(response.read(4097))
+    except HTTPError as error:
+        if error.code == 429:
+            raise ValueError("生成短码过于频繁，请稍后再试。") from error
+        raise ValueError(f"短码服务返回 HTTP {error.code}，请核对服务地址和配置。") from error
+    except (URLError, TimeoutError) as error:
+        raise ValueError("无法连接短码服务，请检查地址和网络后重试。") from error
+    except (ValueError, UnicodeError) as error:
+        raise ValueError("短码服务返回的内容无法读取。") from error
+
+    code = payload.get("code") if isinstance(payload, dict) else None
+    if not isinstance(code, str) or not re.fullmatch(r"g[0-9]{8}", code):
+        raise ValueError("短码服务没有返回有效的 g 开头短码。")
+    return code
+
+
 class ExporterApp(tk.Tk):
     def __init__(self, scale: float = 1.0) -> None:
         super().__init__()
@@ -747,10 +788,13 @@ class ExporterApp(tk.Tk):
         self.last_payload: dict | None = None
         self.support_code = ""
         self.cidol_code = ""
+        self.short_busy = False
+        self.short_base_var = tk.StringVar(value=os.environ.get("GKMS_BOX_API_BASE_URL", ""))
+        self.short_command_var = tk.StringVar()
 
         detected = find_game_dir()
         self.game_dir_var = tk.StringVar(value=str(detected) if detected else "")
-        self.status_var = tk.StringVar(value="就绪（纯离线模式：仅生成 gkms-box / Koishi Bot 兼容码）")
+        self.status_var = tk.StringVar(value="就绪")
         self.sup_info_var = tk.StringVar(value="支援卡代码（尚未抓取）")
         self.cid_info_var = tk.StringVar(value="P 偶像代码（尚未抓取）")
 
@@ -771,14 +815,14 @@ class ExporterApp(tk.Tk):
         hdr.pack(fill="x", padx=pad, pady=(14, 8))
         tk.Label(
             hdr,
-            text="学园偶像大师 · 本地 BOX 代码导出器（纯离线版）",
+            text="学园偶像大师 · BOX 短码导出器",
             font=("Microsoft YaHei UI", 14, "bold"),
             bg="#F7F6F4",
             fg="#1A1918",
         ).pack(anchor="w")
         tk.Label(
             hdr,
-            text="直接生成适配你自己的 gkms-box 与 Koishi 机器人的绑定码，绝不上传任何第三方服务器。",
+            text="本地导出卡片。点击生成短码时，将卡片代码发送到填写的服务。",
             font=("Microsoft YaHei UI", 9),
             bg="#F7F6F4",
             fg="#6E6A66",
@@ -816,6 +860,19 @@ class ExporterApp(tk.Tk):
         tk.Label(row_btn, textvariable=self.status_var, font=("Microsoft YaHei UI", 9), bg="#FFFFFF", fg="#2F7A4E").pack(
             side="right"
         )
+
+        short_panel = tk.Frame(self, bg="#FFFFFF", padx=12, pady=8)
+        short_panel.pack(fill="x", padx=pad, pady=6)
+        tk.Label(short_panel, text="Bot 短码服务", bg="#FFFFFF").grid(row=0, column=0, sticky="w")
+        tk.Entry(short_panel, textvariable=self.short_base_var).grid(row=0, column=1, sticky="ew", padx=8)
+        self.btn_short = tk.Button(short_panel, text="生成短码", command=self._generate_short_code, state="disabled")
+        self.btn_short.grid(row=0, column=2, sticky="ew")
+        tk.Label(short_panel, text="QQ 绑定指令", bg="#FFFFFF").grid(row=1, column=0, sticky="w", pady=(5, 0))
+        tk.Entry(short_panel, textvariable=self.short_command_var, state="readonly").grid(
+            row=1, column=1, sticky="ew", padx=8, pady=(5, 0)
+        )
+        tk.Button(short_panel, text="复制指令", command=self._copy_short_cmd).grid(row=1, column=2, sticky="ew", pady=(5, 0))
+        short_panel.columnconfigure(1, weight=1)
 
         # 支援卡结果区
         sup_card = tk.Frame(self, bg="#FFFFFF", bd=1, relief="solid")
@@ -916,6 +973,8 @@ class ExporterApp(tk.Tk):
 
         self.support_code = sup_b64
         self.cidol_code = cid_b64
+        self.short_command_var.set("")
+        self.btn_short.configure(state="normal" if (sup_b64 or cid_b64) and not self.short_busy else "disabled")
 
         self.sup_info_var.set(f"支援卡代码（共 {sup_cnt} 张非 R 卡 · 可直接用于「绑定 <代码>」）")
         self.cid_info_var.set(f"P 偶像代码（共 {cid_cnt} 张 · 可直接用于「绑定 <代码>」）")
@@ -927,6 +986,55 @@ class ExporterApp(tk.Tk):
 
         self.status_var.set(f"抓取完成：S 卡 {sup_cnt} 张 / P 卡 {cid_cnt} 张")
         self.log(f"抓取成功：原始 support={len(support_list)}, idol={len(idol_list)}；有效 S={sup_cnt}, P={cid_cnt}")
+
+    def _generate_short_code(self) -> None:
+        if self.short_busy:
+            return
+        try:
+            endpoint = short_code_endpoint(self.short_base_var.get())
+        except ValueError as exc:
+            messagebox.showerror("短码服务地址无效", str(exc))
+            return
+        snapshot = (self.support_code, self.cidol_code)
+        if not all(snapshot) and not messagebox.askyesno(
+            "生成单分区短码",
+            "这个短码仅包含一种卡片。Bot 绑定短码时会清空缺少的另一种卡片记录。是否继续？",
+        ):
+            return
+        self.short_busy = True
+        self.btn_short.configure(state="disabled")
+        self.short_command_var.set("")
+        self.status_var.set("正在生成短码…")
+
+        def upload() -> None:
+            try:
+                code = request_short_code(endpoint, *snapshot)
+            except ValueError as exc:
+                self.after(0, self._finish_short_code, snapshot, "", str(exc))
+            else:
+                self.after(0, self._finish_short_code, snapshot, code, "")
+
+        threading.Thread(target=upload, daemon=True).start()
+
+    def _finish_short_code(self, snapshot: tuple[str, str], code: str, error: str) -> None:
+        self.short_busy = False
+        current = (self.support_code, self.cidol_code)
+        self.btn_short.configure(state="normal" if any(current) else "disabled")
+        if current != snapshot:
+            return
+        if error:
+            self.status_var.set("生成短码失败")
+            messagebox.showerror("生成短码失败", error)
+            return
+        self.short_command_var.set(f"绑定 {code}")
+        self.status_var.set("短码已生成")
+
+    def _copy_short_cmd(self) -> None:
+        command = self.short_command_var.get()
+        if command:
+            self.clipboard_clear()
+            self.clipboard_append(command)
+            self.status_var.set("已复制短码绑定指令")
 
     def _copy_raw(self, kind: str) -> None:
         val = self.support_code if kind == "support" else self.cidol_code

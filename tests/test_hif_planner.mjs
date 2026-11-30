@@ -14,6 +14,16 @@ const WEB_DATA_DIR = path.join(ROOT, 'web', 'public', 'data');
 const HifPlanner = require(path.join(PLUGIN_DIR, 'hif-planner.js'));
 const Codec = require(path.join(PLUGIN_DIR, 'codec.js'));
 
+test('同总和的 SP 路线保留逐日取整后不同的收益', () => {
+  const group = HifPlanner.precomputeSpGroups().find((g) => g.key === '6,2,0');
+  const gains = group.variants.filter(({ events }) =>
+    events[0].reduce((sum, n) => sum + n, 0) === 660 &&
+    events[1].reduce((sum, n) => sum + n, 0) === 480
+  ).map(({ events }) => events[0].reduce((sum, n) => sum + Math.floor(n * 1.208 + 1e-9), 0));
+  assert.ok(gains.includes(792));
+  assert.ok(gains.includes(793));
+});
+
 function loadPluginHelpers() {
   const STUB_ID = '\u0000koishi-stub-hif-test';
   const noop = () => noop;
@@ -834,4 +844,64 @@ test('ex1 / ex2 / ex3 三次选拔指定控分颜色编解码与求解锁定精�
   assert.equal(rPart.ok, true);
   assert.equal(rPart.result.slotAttrs[rPart.result.examTargets[0]], 1, '只锁一测时一测必须为红(1)');
   assert.ok(rPart.result.rating.finalRating <= rAuto.result.rating.finalRating);
+});
+
+test('小卡池穷举六卡组合，核对借卡可行性与最高评分', () => {
+  // 同色、固定加分，所有方案共用路线收益，最高固值即最高可达评分。
+  const weights = [13, 7, 11, 5, 17, 3, 19, 2];
+  const cards = weights.map((weight, i) => {
+    const expressions = Array.from({ length: 5 }, () => Array(3).fill(String(weight)));
+    return { id: i + 1, supportKey: String(i), rawName: String(i), attr: 1, plan: 0,
+      isSp: Number([1, 5, 7].includes(i)), exprs: { noItem: expressions, withItem: expressions }, deps: [] };
+  });
+  const engine = HifPlanner.buildHifEngineFromData({ cards });
+  const box = Object.fromEntries(cards.slice(0, 6).map((c) => [c.supportKey, 4]));
+  const idol = cidolByKey['hrnm-3-017'];
+  for (const primaryMinSp of [0, 1, 2, 3]) {
+    let best = null;
+    let bestSum = -Infinity;
+    for (let mask = 0; mask < 2 ** cards.length; mask++) {
+      const deck = cards.filter((_, i) => mask & (1 << i));
+      if (deck.length !== 6 || deck.filter((c) => !(c.supportKey in box)).length > 1) continue;
+      if (deck.filter((c) => c.isSp).length < primaryMinSp) continue;
+      const sum = deck.reduce((total, c) => total + weights[c.id - 1], 0);
+      if (sum > bestSum) { bestSum = sum; best = deck; }
+    }
+    const result = HifPlanner.solveBestHifDeck(idol, box, engine, {}, { primaryMinSp });
+    assert.equal(result.ok, Boolean(best));
+    if (!best) continue;
+    const fixed = HifPlanner.buildHifEngineFromData({ cards: best });
+    const reference = HifPlanner.solveBestHifDeck(idol, null, fixed, {}, { primaryMinSp });
+    assert.equal(result.result.cards.reduce((sum, c) => sum + c.flat, 0), bestSum);
+    assert.equal(result.result.rating.finalRating, reference.result.rating.finalRating);
+  }
+});
+
+test('配卡期间主线程可响应，连续任务复用线程并切换卡表', async () => {
+  const { HifWorker } = require(path.join(PLUGIN_DIR, 'hif-worker.js'));
+  const solver = new HifWorker();
+  const engine = HifPlanner.loadHifEngine(PLUGIN_DIR);
+  const idol = cidolByKey['hrnm-3-017'];
+  let ticks = 0;
+  const timer = setInterval(() => ticks++, 20);
+  try {
+    const first = solver.solve(idol, null, engine, supportByKey, {});
+    const second = solver.solve(idol, null, { cards: engine.cards.slice(0, 5) }, {}, {});
+    const result = await first;
+    assert.equal(result.result.rating.finalRating, 35230);
+    assert.ok(ticks >= 2);
+    assert.equal((await second).ok, false);
+    const broken = solver.solve(idol, null, { cards: [] }, {}, {});
+    const queued = solver.solve(idol, null, engine, supportByKey, {});
+    const failures = await Promise.allSettled([broken, queued]);
+    assert.ok(failures.every((job) => job.status === 'rejected'));
+    const recovered = await solver.solve(idol, null, engine, supportByKey, {});
+    assert.equal(recovered.result.rating.finalRating, 35230);
+    const third = solver.solve(idol, null, engine, supportByKey, {});
+    solver.close();
+    await assert.rejects(third, /disposed/);
+  } finally {
+    clearInterval(timer);
+    solver.close();
+  }
 });

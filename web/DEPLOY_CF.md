@@ -69,7 +69,7 @@ gkms-box:gb0001:
 - `/arena/` 在玩家浏览器运行模拟。`/api/snapshots` 使用现有的 `BOX_BINDS`，竞技场快照采用独立键前缀，保留 180 天。
 - `竞技场出图 <短码>` 读取网页提交的快照并生成结果图。`竞技场推荐 [赛季号]` 查看本群推荐，默认取网页公布的当前赛季。
 - 管理员可用 `竞技场推荐添加 <短码>` 和 `竞技场推荐移除 <短码>`。推荐快照保存在 Koishi 数据库，网页短码过期后仍可在保存推荐的群里出图。
-- 竞技场引擎和数据版本见 `web/public/arena/meta.json`，上游许可见同目录 `LICENSE.txt`。更新引擎时应一起更新浏览器引擎包、卡牌目录和赛季元数据。
+- 竞技场引擎和数据版本见 `web/public/arena/meta.json`，上游许可见同目录 `LICENSE.txt`。更新引擎时使用 `node scripts/build_arena_bundle.mjs <gakumas-tools目录>` 统一重新打包 `core.bundle.js`、`engine.bundle.js` 与赛季元数据。
 
 1. **新卡池更新**：在本机运行：
    ```powershell

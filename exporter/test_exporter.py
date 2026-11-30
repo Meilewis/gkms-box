@@ -63,11 +63,6 @@ console.log('CROSS_CHECK_OK');
         res = subprocess.run([node_bin, "-e", script], capture_output=True, text=True, check=True)
         self.assertIn("CROSS_CHECK_OK", res.stdout)
 
-    def test_no_network_modules_imported(self) -> None:
-        src = (Path(__file__).resolve().parent / "gkms_local_exporter.py").read_text("utf-8")
-        for forbidden in ("urllib", "requests", "supabase", "http.client"):
-            self.assertNotIn(forbidden, src)
-
     def test_disclaimer_gate_and_content(self) -> None:
         self.assertEqual(exp.DISCLAIMER_WAIT_SECONDS, 5)
         self.assertFalse(exp.can_accept_disclaimer(5, True))

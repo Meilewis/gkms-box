@@ -1,260 +1,992 @@
-import { previewStages, stageEnvironments } from './stage-environments.js?v=season-57-preview';
+import * as Core from './core.bundle.js?v=20261130-v3';
+import { previewStages, stageEnvironments } from './stage-environments.js?v=20261130-v3';
+import {
+  ASSET_VER,
+  INDICATION_ZH,
+  PLAN_LABELS,
+  TURN_TYPE_ZH,
+  el,
+  beanCountOf,
+  beanDots,
+  custSummaryText,
+  formatStageShort,
+  formatStageTitle,
+  iconImg,
+  normalizeCustObject,
+  pctFmt,
+} from './arena-i18n.js?v=20261130-v3';
+import { createModals } from './arena-modals.js?v=20261130-v3';
+import { createResultsView } from './arena-results.js?v=20261130-v3';
 
 const $ = (id) => document.getElementById(id);
-const catalog = await fetch('./catalog.json').then(res => res.json());
-const { stages, cards, items } = catalog;
-const plans = { sense: '感性', logic: '理性', anomaly: '非凡', free: '不限流派' };
-const numeric = [...document.querySelectorAll('.stats input')];
-const labels = ['P 道具', '主回忆 · 技能卡', '副回忆 · 技能卡'];
-const lengths = [4, 5, 5];
-const stageById = new Map(stages.map(s => [s.id, s]));
-const previewById = new Map(previewStages.filter(s => !stages.some(stage => stage.season === s.season && stage.stage === s.stage))
-  .map(s => [s.id, s]));
-const entries = [items, cards, cards];
-const num = new Intl.NumberFormat('zh-CN');
-let slots = lengths.map(length => Array(length).fill(0));
-let latest;
-let activeWorker;
-let selection;
+const {
+  Customizations,
+  IdolConfig,
+  IdolStageConfig,
+  PDrinks,
+  PItems,
+  SkillCards,
+  StageConfig,
+  StageEngine,
+  StagePlayer,
+  Stages,
+  STRATEGIES,
+  COST_RANGES,
+  calculateSkillCardCost,
+  fixCustomizationGroups,
+  getDefaultParams,
+  getIndications,
+  getStage,
+  loadoutFromSearchParams,
+  produceExamIdOf,
+  synchronizeLinkLoadouts,
+  getSimulatorUrl,
+} = Core;
 
-function stageLabel(stage) {
-  return '第 ' + stage.season + ' 赛季 · 第 ' + stage.stage + ' 舞台';
-}
-for (const stage of previewById.values()) $('stage').add(new Option(stageLabel(stage) + '（预览）', stage.id));
-for (const stage of [...stages].reverse()) $('stage').add(new Option(stageLabel(stage), stage.id));
-$('stage').value = '195';
+const LINK_PHASES = ['OP', 'MID', 'ED'];
+const TURN_CYCLE = ['vocal', 'dance', 'visual'];
 
-function element(tag, content, className) {
-  const node = document.createElement(tag);
-  node.textContent = content;
-  if (className) node.className = className;
-  return node;
+const contestStages = Stages.getAll().filter((s) => s.type === 'contest');
+const defaultStageId = contestStages[contestStages.length - 1]?.id || 195;
+
+// 全局编成状态
+let previewStage = null;
+let stageId = defaultStageId;
+let customStage = null;
+let enterPercents = false;
+let supportBonus = 0.1;
+let params = [2700, 800, 2000, 50];
+let pItemIds = [0, 0, 0, 0];
+let pDrinkIds = [0, 0, 0];
+let pDrinkTurns = [0, 0, 0];
+let startStamina = null;
+let skillCardIdGroups = [
+  [0, 0, 0, 0, 0, 0],
+  [0, 0, 0, 0, 0, 0],
+];
+let customizationGroups = [
+  [{}, {}, {}, {}, {}, {}],
+  [{}, {}, {}, {}, {}, {}],
+];
+let linkLoadouts = null;
+let linkIndex = 0;
+
+let simStrategy = 'auto'; // 'auto' | 'manual'
+let activeWorker = null;
+let suggestWorker = null;
+let manualAbort = null;
+let latestSim = null;
+let dragSource = null;
+
+function currentStageObj() {
+  if (previewStage) return previewStage;
+  return getStage(stageId, customStage);
 }
-function selectedStage() {
-  const id = $('stage').value;
-  return previewById.get(id) || stageById.get(Number(id));
-}
-function entryAt(group, id) {
-  return entries[group].find(entry => entry.id === id);
-}
-function iconFor(group, item) {
-  const icon = new Image();
-  icon.alt = '';
-  icon.crossOrigin = 'anonymous';
-  const base = 'https://gkimg.ris.moe/' + (group === 0 ? 'p_items' : 'skill_cards') + '/icons/';
-  icon.src = base + item.id + '.webp';
-  icon.onerror = () => {
-    if (group !== 0 && !icon.src.endsWith('_6.webp')) {
-      icon.src = base + item.id + '_6.webp';
-    } else {
-      icon.remove();
-    }
+
+function buildLoadoutObj() {
+  const isExam = Boolean(produceExamIdOf(stageId));
+  const stage = currentStageObj();
+  return {
+    stageId,
+    enterPercents: stage.type !== 'contest' ? true : enterPercents,
+    customStage: stageId === 'custom'
+      ? customStage
+      : isExam
+        ? { turnTypes: stage.turnTypes }
+        : {},
+    supportBonus,
+    params: [...params],
+    pItemIds: [...pItemIds],
+    pDrinkIds: isExam ? [...pDrinkIds] : [0, 0, 0],
+    pDrinkTurns: isExam ? [...pDrinkTurns] : [0, 0, 0],
+    startStamina: isExam ? startStamina : null,
+    skillCardIdGroups: skillCardIdGroups.map((g) => [...g]),
+    customizationGroups: customizationGroups.map((g) => g.map((c) => normalizeCustObject(c))),
   };
-  return icon;
-}
-function renderStageEnvironment(stage) {
-  const target = $('stageEnvironment');
-  const environment = stageEnvironments[stage.id];
-  const attributes = ['Vo', 'Da', 'Vi'];
-  const weights = String(stage.criteria).split(',').map(Number);
-  const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
-  const row = element('div', '', 'stage-attributes');
-  attributes.forEach((label, i) => {
-    const turns = environment ? ' · ' + environment.turns[i] + ' 回合' : '';
-    row.append(element('span', label + ' ' + percent.format(weights[i]) + turns, label.toLowerCase()));
-  });
-  target.replaceChildren(row);
-  if (previewById.has(stage.id)) {
-    target.append(element('p', '共 ' + stage.totalTurns + ' 回合 · 场地道具 ' + stage.item, 'stage-turns'));
-    const effects = element('ul', '', 'stage-effects');
-    effects.append(...stage.effects.map(effect => element('li', effect)));
-    target.append(effects,
-      element('p', '下一期预览。各属性回合分配与首回合规则待核对，暂未开放跑分。', 'stage-preview-notice'));
-    return;
-  }
-  if (!environment) {
-    target.append(element('p', '该舞台暂无场地词条说明。', 'sub'));
-    return;
-  }
-  const total = environment.turns.reduce((sum, n) => sum + n, 0);
-  target.append(element('p', '共 ' + total + ' 回合 · 首回合 ' + environment.first, 'stage-turns'));
-  const effects = element('ul', '', 'stage-effects');
-  effects.replaceChildren(...environment.effects.map(effect => element('li', effect)));
-  target.append(effects);
 }
 
-function renderEditor() {
-  const stage = selectedStage();
-  const plan = plans[stage.plan] || stage.plan;
-  $('plan').textContent = previewById.has(stage.id) ? plan + ' · 预览' : plan;
-  $('run').disabled = Boolean(activeWorker) || previewById.has(stage.id);
-  $('criteria').replaceChildren(...String(stage.criteria).split(',').map(weight => {
-    const bar = element('span', '');
-    bar.style.flexGrow = Number(weight);
+function syncLinkState() {
+  const stage = currentStageObj();
+  if (stage.type !== 'linkContest') {
+    linkLoadouts = null;
+    linkIndex = 0;
+    return;
+  }
+  const phaseCount = Math.max(1, stage.linkTurnCounts?.length || 3);
+  const cur = buildLoadoutObj();
+  linkLoadouts = synchronizeLinkLoadouts(linkLoadouts || [cur], cur, linkIndex, phaseCount);
+  if (linkIndex >= phaseCount) linkIndex = phaseCount - 1;
+}
+
+function applyLoadoutObj(ld, keepLink = false) {
+  previewStage = null;
+  stageId = ld.stageId || defaultStageId;
+  customStage = ld.stageId === 'custom'
+    ? (ld.customStage || null)
+    : produceExamIdOf(ld.stageId) && ld.customStage?.turnTypes
+      ? { turnTypes: [...ld.customStage.turnTypes] }
+      : null;
+  enterPercents = Boolean(ld.enterPercents);
+  supportBonus = Number.isFinite(ld.supportBonus) ? ld.supportBonus : 0.1;
+  params = Array.isArray(ld.params) && ld.params.length === 4 ? ld.params.map(Number) : [2700, 800, 2000, 50];
+  pItemIds = Array.isArray(ld.pItemIds) && ld.pItemIds.length >= 4
+    ? ld.pItemIds.map((x) => Number(x) || 0)
+    : Array.from({ length: 4 }, (_, i) => Number(ld.pItemIds?.[i]) || 0);
+  pDrinkIds = Array.from({ length: 3 }, (_, i) => Number(ld.pDrinkIds?.[i]) || 0);
+  pDrinkTurns = Array.from({ length: 3 }, (_, i) => Number(ld.pDrinkTurns?.[i]) || 0);
+  startStamina = ld.startStamina != null && Number.isFinite(Number(ld.startStamina)) ? Number(ld.startStamina) : null;
+
+  const rawGroups = Array.isArray(ld.skillCardIdGroups) && ld.skillCardIdGroups.length
+    ? ld.skillCardIdGroups
+    : [[0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]];
+  skillCardIdGroups = rawGroups.map((g) => Array.from({ length: 6 }, (_, i) => Number(g?.[i]) || 0));
+  customizationGroups = fixCustomizationGroups(skillCardIdGroups, ld.customizationGroups).map((g) =>
+    Array.from({ length: 6 }, (_, i) => normalizeCustObject(g?.[i]))
+  );
+  if (!keepLink) {
+    linkLoadouts = null;
+    linkIndex = 0;
+  }
+  syncInputsFromState();
+  renderAll();
+}
+
+function syncInputsFromState() {
+  $('paramVo').value = String(params[0]);
+  $('paramDa').value = String(params[1]);
+  $('paramVi').value = String(params[2]);
+  $('paramStamina').value = String(params[3]);
+  $('supportBonus').value = String(Math.round(supportBonus * 1000) / 10);
+  $('startStamina').value = startStamina == null ? '' : String(startStamina);
+}
+
+function computeStageConfig() {
+  const stage = currentStageObj();
+  if (previewStage) return null;
+  const ld = buildLoadoutObj();
+  const idolConfig = new IdolConfig(ld);
+  const stageConfig = new StageConfig(stage);
+  return new IdolStageConfig(idolConfig, stageConfig, ld.enterPercents);
+}
+
+function fitPItemSlots() {
+  const isExam = Boolean(produceExamIdOf(stageId));
+  if (!isExam) {
+    pItemIds = Array.from({ length: 4 }, (_, i) => pItemIds[i] || 0);
+    return;
+  }
+  const trimmed = [...pItemIds];
+  while (trimmed.length > 4 && trimmed[trimmed.length - 1] === 0 && trimmed[trimmed.length - 2] === 0) {
+    trimmed.pop();
+  }
+  if (trimmed[trimmed.length - 1] !== 0 && trimmed.length < 12) trimmed.push(0);
+  while (trimmed.length < 4) trimmed.push(0);
+  pItemIds = trimmed;
+}
+
+function buildSnapshotForShare(sim) {
+  const stage = sim.stageObj;
+  const ld = sim.fullLoadout;
+  if (!stage || stage.type !== 'contest' || stage.id === 'custom' || ld.skillCardIdGroups.length !== 2) {
+    return null;
+  }
+  const pItems4 = Array.from({ length: 4 }, (_, i) => ld.pItemIds[i] || 0);
+  const cardGroups = ld.skillCardIdGroups.map((g) => Array.from({ length: 6 }, (_, i) => g[i] || 0));
+  const names = [
+    pItems4.map((id) => (id ? PItems.getById(id)?.name || String(id) : '')),
+    ...cardGroups.map((g) => g.map((id) => (id ? SkillCards.getById(id)?.name || String(id) : ''))),
+  ];
+  const hasBeans = ld.customizationGroups.some((g) => g.some((c) => beanCountOf(c) > 0));
+  const snapLoadout = {
+    stageId: Number(stage.id),
+    params: ld.params.map((n) => Math.max(0, Math.round(n))),
+    supportBonus: Math.max(0, Math.min(1, Number(ld.supportBonus) || 0)),
+    pItemIds: pItems4,
+    skillCardIdGroups: cardGroups,
+  };
+  if (hasBeans) {
+    snapLoadout.customizationGroups = ld.customizationGroups.map((g) => g.map((c) => normalizeCustObject(c)));
+  }
+  return {
+    version: 1,
+    stage: { season: stage.season, stage: stage.stage },
+    loadout: snapLoadout,
+    names,
+    result: sim.rawResult,
+  };
+}
+
+// 初始化弹窗与结果模块
+const modals = createModals(Core, previewStages);
+const resultsView = createResultsView(Core, {
+  onLoadHistoryItem(item) {
+    if (item.linkLoadouts?.length) {
+      linkLoadouts = structuredClone(item.linkLoadouts);
+      linkIndex = 0;
+      applyLoadoutObj(linkLoadouts[0], true);
+    } else if (item.loadout) {
+      applyLoadoutObj(item.loadout);
+    }
+    $('status').textContent = `已载入历史编成：${item.name || item.stageTitle}`;
+  },
+  onApplyOptimizedParams([vo, da, vi]) {
+    params = [vo, da, vi, params[3]];
+    syncInputsFromState();
+    renderAll();
+  },
+});
+
+function renderStageHeader(stage, config) {
+  $('stageTitle').textContent = formatStageTitle(stage);
+  const planName = PLAN_LABELS[stage.plan] || stage.plan || '不限流派';
+  $('plan').textContent = previewStage ? `${planName} · 预览` : `${planName} · ${formatStageShort(stage)}`;
+
+  const cr = stage.criteria && typeof stage.criteria === 'object'
+    ? [stage.criteria.vocal, stage.criteria.dance, stage.criteria.visual]
+    : String(stage.criteria || '0.33,0.33,0.34').split(',').map(Number);
+  $('criteria').replaceChildren(...cr.map((w) => {
+    const bar = el('span', '');
+    bar.style.flexGrow = Number(w) || 0.01;
     return bar;
   }));
-  renderStageEnvironment(stage);
-  const count = slots.flat().filter(Boolean).length;
-  $('idol').textContent = count + ' 个已选';
-  $('slots').replaceChildren();
-  slots.forEach((group, row) => {
-    const grid = element('div', '', 'slots');
-    grid.style.gridTemplateColumns = 'repeat(' + group.length + ', minmax(0, 1fr))';
-    group.forEach((id, index) => {
-      const item = entryAt(row, id);
-      const button = element('button', item?.name || '+ 选择', 'slot' + (item ? '' : ' empty'));
-      button.type = 'button';
-      button.setAttribute('aria-label', labels[row] + ' ' + (index + 1) + ' · ' + (item?.name || '选择'));
-      if (item) button.prepend(iconFor(row, item));
-      button.onclick = () => {
-        selection = [row, index];
-        $('pickerTitle').textContent = labels[row];
-        $('search').value = '';
-        renderChoices();
-        $('picker').showModal();
-        $('search').focus();
-      };
-      grid.append(button);
-    });
-    $('slots').append(element('p', labels[row], 'slot-label'), grid);
+
+  const envHost = $('stageEnvironment');
+  const envRow = el('div', '', 'stage-attributes');
+  const envInfo = stageEnvironments[stage.id];
+  const turnCounts = stage.turnCounts && typeof stage.turnCounts === 'object'
+    ? [stage.turnCounts.vocal, stage.turnCounts.dance, stage.turnCounts.visual]
+    : envInfo?.turns || null;
+  ['Vo', 'Da', 'Vi'].forEach((lb, i) => {
+    const tStr = turnCounts ? ` · ${turnCounts[i]} 回合` : '';
+    envRow.append(el('span', `${lb} ${pctFmt.format(cr[i] || 0)}${tStr}`, lb.toLowerCase()));
   });
+  envHost.replaceChildren(envRow);
+
+  if (previewStage) {
+    envHost.append(el('p', `共 ${stage.totalTurns} 回合 · 场地道具 ${stage.item}`, 'stage-turns'));
+    const ul = el('ul', '', 'stage-effects');
+    ul.append(...stage.effects.map((e) => el('li', e)));
+    envHost.append(ul, el('p', '下一期预览，暂未开放跑分。可用「自定义舞台」提前搭建脚本实测。', 'stage-preview-notice'));
+  } else if (envInfo) {
+    const total = envInfo.turns.reduce((a, b) => a + b, 0);
+    envHost.append(el('p', `共 ${total} 回合 · 首回合 ${envInfo.first}`, 'stage-turns'));
+    const ul = el('ul', '', 'stage-effects');
+    ul.append(...envInfo.effects.map((e) => el('li', e)));
+    envHost.append(ul);
+  } else if (turnCounts) {
+    const total = turnCounts.reduce((a, b) => a + b, 0);
+    envHost.append(el('p', `共 ${total} 回合`, 'stage-turns'));
+  }
+
+  // 模式区（Contest 才有 # / % 切换）
+  const isContest = stage.type === 'contest';
+  $('modeRow').hidden = !isContest;
+  $('percentNotice').hidden = isContest;
+  if (isContest) {
+    $('modeCount').classList.toggle('active', !enterPercents);
+    $('modePercent').classList.toggle('active', enterPercents);
+    $('supportBonusWrap').hidden = enterPercents;
+  }
+
+  // 实时倍率显示
+  if (config?.typeMultipliers) {
+    $('multVo').textContent = Math.round(config.typeMultipliers.vocal * 100) + '%';
+    $('multDa').textContent = Math.round(config.typeMultipliers.dance * 100) + '%';
+    $('multVi').textContent = Math.round(config.typeMultipliers.visual * 100) + '%';
+  } else {
+    $('multVo').textContent = '—';
+    $('multDa').textContent = '—';
+    $('multVi').textContent = '—';
+  }
+
+  // 体力计算器可用性（至少有一个识别到 P 偶像）
+  const hasPIdol = Boolean(config?.idol?.pIdolId);
+  $('calcStaminaBtn').disabled = !hasPIdol;
+  $('calcStaminaBtn').title = hasPIdol ? '根据 P 偶像特训/开花/亲爱度计算体力' : '请先放入至少 1 张含偶像指向的固有道具或技能卡';
 }
-function renderChoices() {
-  const [group, index] = selection;
-  const search = $('search').value.normalize('NFKC').trim().toLowerCase();
-  const list = entries[group].filter(item => {
-    const plan = selectedStage().plan;
-    return (item.plan === 'free' || item.plan === plan || !item.plan) &&
-      (item.name.normalize('NFKC').toLowerCase().includes(search) || String(item.id) === search);
-  });
-  const choices = [{ id: 0, name: '清空此槽' }, ...list.slice(0, 80)];
-  $('choices').replaceChildren(...choices.map(item => {
-    const button = element('button', item.name, 'secondary');
-    if (item.id) button.prepend(iconFor(group, item));
-    button.onclick = () => {
-      slots[group][index] = item.id;
-      $('picker').close();
-      renderEditor();
+
+function renderExamPanel(stage) {
+  const isExam = Boolean(!previewStage && produceExamIdOf(stageId));
+  $('examPanel').hidden = !isExam;
+  if (!isExam) return;
+
+  const turnTypes = stage.turnTypes || [];
+  const bar = $('turnOrderBar');
+  bar.replaceChildren(...turnTypes.map((type, idx) => {
+    const btn = el('button', `${idx + 1}:${TURN_TYPE_ZH[type] || type}`, `turn-pill ${type}`);
+    btn.type = 'button';
+    btn.title = '点击循环切换该回合属性（Vo / Da / Vi）';
+    btn.onclick = () => {
+      const next = [...turnTypes];
+      next[idx] = TURN_CYCLE[(TURN_CYCLE.indexOf(type) + 1) % TURN_CYCLE.length];
+      customStage = { turnTypes: next };
+      renderAll();
     };
-    return button;
+    return btn;
+  }));
+
+  const row = $('pDrinksRow');
+  row.replaceChildren(...pDrinkIds.map((id, idx) => {
+    const wrap = el('div', '', 'drink-slot');
+    const drink = id ? PDrinks.getById(id) : null;
+    const btn = el('button', '', 'slot' + (drink ? '' : ' empty'));
+    btn.type = 'button';
+    if (drink) btn.append(iconImg('pDrink', drink.id), el('span', drink.name, 'slot-name'));
+    else btn.append(el('span', `+ 饮料 ${idx + 1}`, 'slot-name'));
+    btn.onclick = () => modals.openEntityPicker({
+      kind: 'pDrink',
+      currentId: id,
+      stagePlan: stage.plan,
+      onPick: (pickedId) => {
+        pDrinkIds[idx] = pickedId;
+        if (!pickedId) pDrinkTurns[idx] = 0;
+        renderAll();
+      },
+    });
+    const turnSel = el('select');
+    turnSel.add(new Option('自动规划回合', '0'));
+    for (let t = 1; t <= turnTypes.length; t++) turnSel.add(new Option(`第 ${t} 回合饮用`, String(t)));
+    turnSel.value = String(pDrinkTurns[idx] || 0);
+    turnSel.disabled = !drink;
+    turnSel.onchange = () => { pDrinkTurns[idx] = Number(turnSel.value) || 0; };
+    wrap.append(btn, turnSel);
+    return wrap;
   }));
 }
-function loadout() {
-  return { stageId: selectedStage().id, enterPercents: false, supportBonus: Number(numeric[4].value) / 100,
-    params: numeric.slice(0, 4).map(input => Number(input.value)), pItemIds: [...slots[0]],
-    skillCardIdGroups: slots.slice(1).map(group => [...group]) };
+
+function renderLinkTabs(stage) {
+  const host = $('linkTabs');
+  if (previewStage || stage.type !== 'linkContest') {
+    host.hidden = true;
+    return;
+  }
+  syncLinkState();
+  host.hidden = false;
+  host.replaceChildren(...(linkLoadouts || []).map((_, idx) => {
+    const btn = el('button', `${LINK_PHASES[idx] || ('阶段 ' + (idx + 1))} 编成`, 'filter-chip' + (idx === linkIndex ? ' active' : ''));
+    btn.type = 'button';
+    btn.onclick = () => {
+      syncLinkState();
+      linkIndex = idx;
+      applyLoadoutObj(linkLoadouts[idx], true);
+    };
+    return btn;
+  }));
 }
-function example() {
-  const plan = selectedStage().plan;
+
+function formatIndicationTitle(ind) {
+  if (!ind) return '';
+  return Object.entries(ind).filter(([, v]) => v).map(([k]) => INDICATION_ZH[k] || k).join(' / ');
+}
+
+function renderDeck(stage, config) {
+  fitPItemSlots();
+  const ld = buildLoadoutObj();
+  const indications = config ? getIndications(config, ld) : { pItemIndications: [], skillCardIndicationGroups: [] };
+  const idolId = config?.idol?.idolId || 0;
+
+  const filledCount = pItemIds.filter(Boolean).length + skillCardIdGroups.flat().filter(Boolean).length;
+  const totalBeans = customizationGroups.flat().reduce((s, c) => s + beanCountOf(c), 0);
+  $('idol').textContent = `已选 ${filledCount} 项 · 共 ${totalBeans} 豆`;
+  $('clearBeans').disabled = totalBeans === 0;
+
+  // 1. P 道具行（支持拖拽换位 + 冲突角标）
+  const pHost = $('pItemsHost');
+  pHost.replaceChildren();
+  const pLabelRow = el('div', '', 'slot-label-row');
+  pLabelRow.append(el('p', `P 道具（${pItemIds.length} 格）`, 'slot-label'));
+  const pGrid = el('div', '', 'slots');
+  pGrid.style.gridTemplateColumns = `repeat(${Math.min(6, pItemIds.length)}, minmax(0, 1fr))`;
+
+  pItemIds.forEach((id, idx) => {
+    const cell = el('div', '', 'slot-cell');
+    const item = id ? PItems.getById(id) : null;
+    const indText = formatIndicationTitle(indications.pItemIndications[idx]);
+    const btn = el('button', '', 'slot' + (item ? '' : ' empty'));
+    btn.type = 'button';
+    btn.draggable = true;
+    btn.title = indText || (item ? item.name : '选择 P 道具');
+    if (item) btn.append(iconImg('pItem', item.id), el('span', item.name, 'slot-name'));
+    else btn.append(el('span', '+ P道具', 'slot-name'));
+    if (indText) btn.append(el('span', '!', 'warn-badge'));
+    btn.ondragstart = () => { dragSource = { kind: 'pItem', idx }; };
+    btn.ondragover = (e) => { if (dragSource?.kind === 'pItem') { e.preventDefault(); btn.classList.add('drag-over'); } };
+    btn.ondragleave = () => btn.classList.remove('drag-over');
+    btn.ondrop = (e) => {
+      e.preventDefault();
+      btn.classList.remove('drag-over');
+      if (dragSource?.kind === 'pItem' && dragSource.idx !== idx) {
+        [pItemIds[dragSource.idx], pItemIds[idx]] = [pItemIds[idx], pItemIds[dragSource.idx]];
+        renderAll();
+      }
+      dragSource = null;
+    };
+    btn.onclick = () => modals.openEntityPicker({
+      kind: 'pItem',
+      currentId: id,
+      stagePlan: stage.plan,
+      activeIdolId: idolId,
+      onPick: (pickedId) => {
+        pItemIds[idx] = pickedId;
+        renderAll();
+      },
+    });
+    cell.append(btn);
+    pGrid.append(cell);
+  });
+  pHost.append(pLabelRow, pGrid);
+
+  // 2. 技能卡多行组（支持 6 格、拖拽换位、冲突/撞卡角标、加豆徽章、容量明细、增删移动行）
+  const sHost = $('skillGroupsHost');
+  sHost.replaceChildren();
+  skillCardIdGroups.forEach((group, gIdx) => {
+    const rowTitle = gIdx === 0 ? '主回忆 · 技能卡（6 格）' : gIdx === 1 ? '副回忆 · 技能卡（6 格）' : `附加回忆 ${gIdx + 1}（6 格）`;
+    const cost = calculateSkillCardCost(group);
+
+    const headRow = el('div', '', 'slot-label-row');
+    headRow.append(el('p', rowTitle, 'slot-label'));
+
+    const toolbar = el('div', '', 'group-toolbar');
+    const costBtn = el('button', `容量: ${cost} ▾`, 'secondary mini-btn');
+    costBtn.type = 'button';
+    const breakdownBox = el('div', '', 'cost-breakdown');
+    breakdownBox.hidden = true;
+    costBtn.onclick = () => {
+      breakdownBox.hidden = !breakdownBox.hidden;
+      if (!breakdownBox.hidden) {
+        const ul = el('ul');
+        const filled = group.filter(Boolean);
+        if (!filled.length) ul.append(el('li', '该行尚未选择技能卡'));
+        for (const cid of filled) {
+          const card = SkillCards.getById(cid);
+          const cCost = card?.sourceType === 'pIdol' ? 0 : (card?.contestPower || 0);
+          const li = el('li');
+          li.append(el('span', card?.name || `#${cid}`), el('strong', String(cCost)));
+          ul.append(li);
+        }
+        breakdownBox.replaceChildren(el('span', '单卡容量明细（固有卡计 0）：', 'sub'), ul);
+      }
+    };
+
+    const addBtn = el('button', '+ 加行', 'secondary mini-btn');
+    addBtn.type = 'button';
+    addBtn.disabled = skillCardIdGroups.length >= 4;
+    addBtn.onclick = () => {
+      skillCardIdGroups.splice(gIdx + 1, 0, [0, 0, 0, 0, 0, 0]);
+      customizationGroups.splice(gIdx + 1, 0, [{}, {}, {}, {}, {}, {}]);
+      renderAll();
+    };
+    const upBtn = el('button', '↑', 'secondary mini-btn');
+    upBtn.type = 'button';
+    upBtn.disabled = gIdx === 0;
+    upBtn.title = '上移此行';
+    upBtn.onclick = () => {
+      [skillCardIdGroups[gIdx - 1], skillCardIdGroups[gIdx]] = [skillCardIdGroups[gIdx], skillCardIdGroups[gIdx - 1]];
+      [customizationGroups[gIdx - 1], customizationGroups[gIdx]] = [customizationGroups[gIdx], customizationGroups[gIdx - 1]];
+      renderAll();
+    };
+    const downBtn = el('button', '↓', 'secondary mini-btn');
+    downBtn.type = 'button';
+    downBtn.disabled = gIdx >= skillCardIdGroups.length - 1;
+    downBtn.title = '下移此行';
+    downBtn.onclick = () => {
+      [skillCardIdGroups[gIdx + 1], skillCardIdGroups[gIdx]] = [skillCardIdGroups[gIdx], skillCardIdGroups[gIdx + 1]];
+      [customizationGroups[gIdx + 1], customizationGroups[gIdx]] = [customizationGroups[gIdx], customizationGroups[gIdx + 1]];
+      renderAll();
+    };
+    const delBtn = el('button', '×', 'danger-btn mini-btn');
+    delBtn.type = 'button';
+    delBtn.disabled = skillCardIdGroups.length <= 1;
+    delBtn.title = '删除此行';
+    delBtn.onclick = () => {
+      skillCardIdGroups.splice(gIdx, 1);
+      customizationGroups.splice(gIdx, 1);
+      renderAll();
+    };
+    toolbar.append(costBtn, addBtn, upBtn, downBtn, delBtn);
+    headRow.append(toolbar);
+
+    const grid = el('div', '', 'slots');
+    grid.style.gridTemplateColumns = 'repeat(6, minmax(0, 1fr))';
+
+    group.forEach((id, sIdx) => {
+      const cell = el('div', '', 'slot-cell');
+      const card = id ? SkillCards.getById(id) : null;
+      const indText = formatIndicationTitle(indications.skillCardIndicationGroups?.[gIdx]?.[sIdx]);
+      const btn = el('button', '', 'slot' + (card ? '' : ' empty'));
+      btn.type = 'button';
+      btn.draggable = true;
+      btn.title = indText || (card ? card.name : '选择技能卡');
+      if (card) btn.append(iconImg('skillCard', card.id, idolId), el('span', card.name, 'slot-name'));
+      else btn.append(el('span', '+ 技能卡', 'slot-name'));
+      if (indText) btn.append(el('span', '!', 'warn-badge'));
+
+      btn.ondragstart = () => { dragSource = { kind: 'skillCard', gIdx, sIdx }; };
+      btn.ondragover = (e) => { if (dragSource?.kind === 'skillCard') { e.preventDefault(); btn.classList.add('drag-over'); } };
+      btn.ondragleave = () => btn.classList.remove('drag-over');
+      btn.ondrop = (e) => {
+        e.preventDefault();
+        btn.classList.remove('drag-over');
+        if (dragSource?.kind === 'skillCard' && (dragSource.gIdx !== gIdx || dragSource.sIdx !== sIdx)) {
+          const { gIdx: fg, sIdx: fs } = dragSource;
+          [skillCardIdGroups[fg][fs], skillCardIdGroups[gIdx][sIdx]] = [skillCardIdGroups[gIdx][sIdx], skillCardIdGroups[fg][fs]];
+          [customizationGroups[fg][fs], customizationGroups[gIdx][sIdx]] = [customizationGroups[gIdx][sIdx], customizationGroups[fg][fs]];
+          renderAll();
+        }
+        dragSource = null;
+      };
+
+      const openThisSlot = () => modals.openEntityPicker({
+        kind: 'skillCard',
+        currentId: id,
+        currentCust: customizationGroups[gIdx][sIdx],
+        stagePlan: stage.plan,
+        activeIdolId: idolId,
+        onPick: (pickedId) => {
+          if (skillCardIdGroups[gIdx][sIdx] !== pickedId) {
+            skillCardIdGroups[gIdx][sIdx] = pickedId;
+            customizationGroups[gIdx][sIdx] = {};
+          }
+          renderAll();
+        },
+        onCustomize: (nextCust) => {
+          customizationGroups[gIdx][sIdx] = normalizeCustObject(nextCust);
+          renderAll();
+        },
+      });
+      btn.onclick = openThisSlot;
+      cell.append(btn);
+
+      if (card) {
+        const canCust = Array.isArray(card.availableCustomizations) && card.availableCustomizations.length > 0;
+        if (canCust) {
+          const curCust = customizationGroups[gIdx][sIdx];
+          const beans = beanCountOf(curCust);
+          const bBtn = el('button', beans > 0 ? `${beanDots(beans)} ${beans}豆` : `${beanDots(0)} 无豆`, 'bean-btn' + (beans > 0 ? ' active' : ''));
+          bBtn.type = 'button';
+          bBtn.title = custSummaryText(curCust, Customizations) + '（点击配置加豆）';
+          bBtn.onclick = openThisSlot;
+          cell.append(bBtn);
+        } else {
+          const lock = el('button', '不可加豆', 'bean-btn locked');
+          lock.type = 'button';
+          lock.disabled = true;
+          cell.append(lock);
+        }
+      }
+      grid.append(cell);
+    });
+
+    sHost.append(headRow, grid, breakdownBox);
+  });
+
+  // 3. 辅助折叠面板：容量范围表 & 自动带入的基本卡组
+  const crHost = $('costRangesBody');
+  if (!crHost.childElementCount) {
+    const tbl = el('table', '', 'cost-table');
+    tbl.innerHTML = '<thead><tr><th>评级</th><th>最低容量</th><th>最高容量</th></tr></thead>';
+    const tb = el('tbody');
+    for (const r of COST_RANGES) {
+      const tr = el('tr');
+      tr.append(el('td', r.rank), el('td', String(r.min)), el('td', String(r.max)));
+      tb.append(tr);
+    }
+    tbl.append(tb);
+    crHost.append(tbl);
+  }
+  const dcHost = $('defaultCardsBody');
+  const defIds = config?.defaultCardIds || [];
+  dcHost.replaceChildren(...(defIds.length
+    ? defIds.map((id) => {
+        const c = SkillCards.getById(id);
+        const pill = el('span', '', 'default-card-pill');
+        pill.append(iconImg('skillCard', id, idolId), el('span', c?.name || `#${id}`));
+        return pill;
+      })
+    : [el('span', '当前舞台不自动补入基本卡', 'sub')]));
+}
+
+function renderRunControls() {
+  const isManual = simStrategy === 'manual';
+  $('stratAuto').classList.toggle('active', !isManual);
+  $('stratManual').classList.toggle('active', isManual);
+  $('runsWrap').hidden = isManual;
+  $('suggestWrap').hidden = !isManual;
+  $('run').textContent = isManual ? (manualAbort ? '重新开始手动推演' : '开始手动推演') : '开始模拟';
+  $('run').disabled = Boolean(activeWorker) || Boolean(previewStage);
+}
+
+function renderAll() {
+  const stage = currentStageObj();
+  syncLinkState();
+  const config = computeStageConfig();
+  renderStageHeader(stage, config);
+  renderExamPanel(stage);
+  renderLinkTabs(stage);
+  renderDeck(stage, config);
+  renderRunControls();
+}
+
+function loadExample() {
+  previewStage = null;
+  const stage = currentStageObj();
+  const plan = stage.plan === 'free' ? 'anomaly' : stage.plan;
   const pIdolId = plan === 'anomaly' ? 137 : undefined;
-  const pool = cards.filter(card => card.plan === plan && !card.pIdolId && card.name.endsWith('+'));
-  const unique = cards.find(card => card.pIdolId === pIdolId && pIdolId && card.name.endsWith('+'));
-  const pItem = items.find(item => item.pIdolId === pIdolId && pIdolId);
-  const ordinary = items.filter(item => item.plan === plan && !item.pIdolId && item.sourceType === 'support');
-  slots = [
-    [pItem?.id || 0, ...ordinary.slice(0, 3).map(item => item.id)],
-    [unique?.id || pool[0]?.id || 0, ...pool.slice(1, 5).map(card => card.id)],
-    pool.slice(5, 10).map(card => card.id)
-  ].map((group, i) => Array.from({ length: lengths[i] }, (_, j) => group[j] || 0));
-  renderEditor();
+  const pool = SkillCards.getAll().filter((c) => c.plan === plan && !c.pIdolId && c.upgraded && c.sourceType !== 'default').reverse();
+  const unique = SkillCards.getAll().find((c) => c.pIdolId === pIdolId && pIdolId && c.upgraded);
+  const pItem = PItems.getAll().find((it) => it.pIdolId === pIdolId && pIdolId);
+  const supItems = PItems.getAll().filter((it) => it.plan === plan && !it.pIdolId && it.sourceType === 'support' && it.mode === 'stage');
+  pItemIds = [pItem?.id || 0, ...supItems.slice(0, 3).map((x) => x.id)];
+  while (pItemIds.length < 4) pItemIds.push(0);
+  skillCardIdGroups = [
+    [unique?.id || pool[0]?.id || 0, ...pool.slice(1, 6).map((c) => c.id)],
+    pool.slice(6, 12).map((c) => c.id),
+  ].map((g) => Array.from({ length: 6 }, (_, i) => g[i] || 0));
+  customizationGroups = [
+    [{}, {}, {}, {}, {}, {}],
+    [{}, {}, {}, {}, {}, {}],
+  ];
+  renderAll();
 }
-function display(snapshot) {
-  latest = snapshot;
-  const { result } = snapshot;
-  $('empty').hidden = true;
-  $('result').hidden = false;
-  $('shareBox').hidden = true;
-  $('runLabel').textContent = num.format(result.runs) + ' 次';
-  $('mean').textContent = num.format(result.mean);
-  $('median').textContent = num.format(result.median);
-  const maxBin = Math.max(1, ...result.bins);
-  $('chart').replaceChildren(...result.bins.map((count, i) => {
-    const bar = element('span', '');
-    bar.style.height = (count / maxBin * 100) + '%';
-    bar.title = num.format(result.min + i * result.width) + ' 分起 · ' + count + ' 次';
-    return bar;
-  }));
-  $('chart').setAttribute('aria-label', '分数分布，最低 ' + result.min + '，最高 ' + result.max);
-  $('range').replaceChildren(element('span', num.format(result.min)), element('span', num.format(result.max)));
-  $('version').textContent = stageLabel(snapshot.stage) + ' · 引擎 ' + result.revision;
-}
-function running(on) {
-  $('run').disabled = on || previewById.has(selectedStage().id);
-  $('cancel').hidden = !on;
-  $('progress').hidden = !on;
-  if (on) $('progress').value = 0;
-}
-$('stage').onchange = renderEditor;
-$('example').onclick = example;
-$('search').oninput = renderChoices;
-$('closePicker').onclick = () => $('picker').close();
-$('editor').onsubmit = (event) => {
-  event.preventDefault();
-  if (activeWorker || previewById.has(selectedStage().id)) return;
-  const configuration = loadout();
-  const runs = Number($('runs').value);
+
+// ---------------- 自动模拟 ----------------
+function startAutoSimulation() {
+  if (activeWorker || previewStage) return;
+  manualAbort?.abort();
+  manualAbort = null;
+
+  const stageObj = currentStageObj();
+  const fullLoadout = buildLoadoutObj();
+  syncLinkState();
+  const runs = Number($('runs').value) || 500;
   const seed = 56_003;
-  const worker = new Worker(new URL('./engine.bundle.js', import.meta.url), { type: 'module' });
+  const config = computeStageConfig();
+
+  const worker = new Worker(new URL('./engine.bundle.js?v=' + ASSET_VER, import.meta.url), { type: 'module' });
   activeWorker = worker;
-  running(true);
-  $('status').textContent = '正在加载模拟引擎…';
-  function finish(message) {
+  $('run').disabled = true;
+  $('cancel').hidden = false;
+  $('progress').hidden = false;
+  $('progress').value = 0;
+  $('status').textContent = '正在启动模拟引擎…';
+
+  const finish = (msg) => {
     worker.terminate();
     activeWorker = null;
-    running(false);
-    $('status').textContent = message;
-  }
+    $('cancel').hidden = true;
+    $('progress').hidden = true;
+    renderRunControls();
+    $('status').textContent = msg;
+  };
+
   worker.onmessage = ({ data }) => {
     if (data.error) return finish('模拟失败：' + data.error);
     if (data.result) {
-      const stage = stageById.get(configuration.stageId);
-      const groups = [configuration.pItemIds, ...configuration.skillCardIdGroups];
-      const names = groups.map((group, i) => group.map(id => entryAt(i, id)?.name || (id ? String(id) : '')));
-      display({ version: 1, stage: { season: stage.season, stage: stage.stage }, names, loadout: configuration, result: data.result });
-      return finish('模拟完成');
+      const sim = {
+        stageObj,
+        fullLoadout,
+        linkLoadouts: linkLoadouts ? structuredClone(linkLoadouts) : null,
+        config,
+        idolId: config?.idol?.idolId || 0,
+        rawResult: data.result,
+        scores: data.scores,
+        minRun: data.minRun,
+        averageRun: data.averageRun,
+        maxRun: data.maxRun,
+        cardUsage: data.cardUsage,
+        scoreStats: data.scoreStats,
+        graph: data.graph,
+        plannedPDrinkTurns: data.plannedPDrinkTurns,
+      };
+      // 构建统一展示快照（即使是非 contest 模式也构造可展示结构）
+      sim.snapshot = buildSnapshotForShare(sim) || {
+        version: 1,
+        stage: { season: stageObj.season || 1, stage: stageObj.stage || 1 },
+        loadout: {
+          stageId: Number(stageObj.id) || 1,
+          params: fullLoadout.params,
+          supportBonus: fullLoadout.supportBonus,
+          pItemIds: fullLoadout.pItemIds.slice(0, 4),
+          skillCardIdGroups: fullLoadout.skillCardIdGroups.slice(0, 2),
+          customizationGroups: fullLoadout.customizationGroups.slice(0, 2),
+        },
+        names: [[], [], []],
+        result: data.result,
+      };
+      latestSim = sim;
+      resultsView.recordToHistory(sim);
+      resultsView.renderAutoResult(sim);
+      const drinkNote = data.plannedPDrinkTurns?.some((t) => t != null)
+        ? `（自动规划饮料回合：${data.plannedPDrinkTurns.map((t) => (t ? '第' + t + '回合' : '无')).join(' / ')}）`
+        : '';
+      return finish('模拟完成' + drinkNote);
     }
-    $('progress').value = data.completed / runs * 100;
-    $('status').textContent = '已完成 ' + data.completed + ' / ' + runs;
+    if (data.completed != null) {
+      $('progress').value = (data.completed / runs) * 100;
+      $('status').textContent = `已完成 ${data.completed} / ${runs}`;
+    }
   };
-  worker.onerror = () => finish('无法启动模拟引擎。');
-  worker.postMessage({ loadout: configuration, runs, seed });
+  worker.onerror = () => finish('无法启动模拟引擎，请刷新页面重试。');
+  worker.postMessage({
+    type: 'simulate',
+    loadout: fullLoadout,
+    linkLoadouts: stageObj.type === 'linkContest' ? linkLoadouts : null,
+    customStage,
+    runs,
+    seed,
+    detailed: true,
+  });
+}
+
+// ---------------- 手动模拟推演 ----------------
+function requestPlaySuggestion(stageObj, fullLoadout, linkLds, state) {
+  return new Promise((resolve) => {
+    if (!suggestWorker) {
+      suggestWorker = new Worker(new URL('./engine.bundle.js?v=' + ASSET_VER, import.meta.url), { type: 'module' });
+    }
+    const reqId = Date.now() + Math.random();
+    const handler = ({ data }) => {
+      if (data.type === 'suggestPlays' && data.requestId === reqId) {
+        suggestWorker.removeEventListener('message', handler);
+        resolve(data.suggestion || null);
+      }
+    };
+    suggestWorker.addEventListener('message', handler);
+    suggestWorker.postMessage({
+      type: 'suggestPlays',
+      requestId: reqId,
+      stage: stageObj,
+      loadout: fullLoadout,
+      linkLoadouts: linkLds,
+      state,
+      playouts: 100,
+      seed: 1,
+    });
+  });
+}
+
+async function startManualPlay() {
+  if (previewStage) return;
+  manualAbort?.abort();
+  const controller = new AbortController();
+  manualAbort = controller;
+  renderRunControls();
+
+  const stageObj = currentStageObj();
+  const fullLoadout = buildLoadoutObj();
+  syncLinkState();
+  const config = computeStageConfig();
+  const linkConfigs = stageObj.type === 'linkContest' && linkLoadouts
+    ? linkLoadouts.map((ld) => new IdolStageConfig(new IdolConfig(ld), new StageConfig(stageObj), Boolean(ld.enterPercents)))
+    : null;
+  const idolId = config?.idol?.idolId || 0;
+
+  $('status').textContent = '手动推演进行中：点击右侧手牌出牌，或用下方校准按钮对齐游戏实机。';
+  try {
+    const engine = new StageEngine(config, linkConfigs);
+    const inputCallback = (decision) => new Promise((resolve, reject) => {
+      if (controller.signal.aborted) return reject(new Error('aborted'));
+      controller.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+
+      const currentLogs = engine.logger.getLogs(decision.state);
+      if (decision.type !== 'CARD_SELECTION') {
+        modals.openManualSelectionModal(decision, idolId, resolve);
+        return;
+      }
+
+      const renderTurn = (suggestion) => {
+        resultsView.renderManualView({
+          logs: currentLogs,
+          decision,
+          suggestion,
+          idolId,
+          finished: false,
+          onChoose: resolve,
+          onOpenSetHand: (st) => modals.openSetHandModal(st, idolId, (cards) => resolve({ setHand: cards })),
+          onOpenSetValues: (st, plan, maxSt) => modals.openSetValuesModal(st, plan, maxSt, (values) => resolve({ setValues: values })),
+        });
+      };
+      renderTurn(null);
+      if ($('showSuggest').checked) {
+        requestPlaySuggestion(stageObj, fullLoadout, stageObj.type === 'linkContest' ? linkLoadouts : null, decision.state)
+          .then((suggestion) => {
+            if (!controller.signal.aborted && suggestion) renderTurn(suggestion);
+          })
+          .catch(() => {});
+      }
+    });
+
+    const strategy = new STRATEGIES.ManualStrategy(engine, inputCallback);
+    engine.strategy = strategy;
+    const res = await new StagePlayer(engine, strategy).play();
+    resultsView.renderManualView({
+      logs: res.logs,
+      decision: null,
+      suggestion: null,
+      idolId,
+      finished: true,
+    });
+    $('status').textContent = `手动推演结束！最终得分：${res.score.toLocaleString('zh-CN')}`;
+  } catch (err) {
+    if (!controller.signal.aborted) {
+      $('status').textContent = '手动推演异常：' + (err?.message || String(err));
+    }
+  } finally {
+    if (manualAbort === controller) manualAbort = null;
+    renderRunControls();
+  }
+}
+
+// ---------------- 短码 API 与 URL 同步 ----------------
+async function api(path, options) {
+  const response = await fetch(path, options);
+  const text = await response.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+  if (!response.ok) throw new Error((data && data.error) || `服务返回异常（HTTP ${response.status}）`);
+  if (!data || typeof data !== 'object') throw new Error('服务返回内容无法解析。');
+  return data;
+}
+
+async function copyText(val, okMsg, targetId = 'shareFeedback') {
+  try {
+    await navigator.clipboard.writeText(val);
+    $(targetId).textContent = okMsg;
+  } catch {
+    $(targetId).textContent = '请手动复制：' + val;
+  }
+}
+
+// 事件绑定
+$('stageBtn').onclick = () => modals.openStageModal(currentStageObj(), buildLoadoutObj(), (picked) => {
+  if (picked.preview) {
+    previewStage = picked.preview;
+  } else {
+    previewStage = null;
+    stageId = picked.stageId;
+    customStage = picked.customStage || null;
+    const st = currentStageObj();
+    if (st.type !== 'contest') enterPercents = true;
+    const def = getDefaultParams(st);
+    if (Array.isArray(def) && def.length === 4 && params.every((v) => !v)) params = def;
+  }
+  renderAll();
+});
+
+$('modeCount').onclick = () => { enterPercents = false; renderAll(); };
+$('modePercent').onclick = () => { enterPercents = true; renderAll(); };
+
+const bindNum = (id, setter) => {
+  $(id).oninput = () => { setter(Number($(id).value) || 0); renderAll(); };
 };
+bindNum('paramVo', (v) => { params[0] = v; });
+bindNum('paramDa', (v) => { params[1] = v; });
+bindNum('paramVi', (v) => { params[2] = v; });
+bindNum('paramStamina', (v) => { params[3] = Math.max(1, v); });
+bindNum('supportBonus', (v) => { supportBonus = Math.max(0, v / 100); });
+$('startStamina').oninput = () => {
+  const raw = $('startStamina').value.trim();
+  startStamina = raw ? Math.max(1, Number(raw)) : null;
+};
+
+$('calcStaminaBtn').onclick = () => {
+  const stage = currentStageObj();
+  const config = computeStageConfig();
+  if (!config) return;
+  const slotsMeta = skillCardIdGroups.slice(0, 2).map((ids, idx) => ({
+    index: idx,
+    multiplier: stage.type !== 'linkContest' && idx ? 0.2 : 1,
+    pIdolId: config.idol.inferPIdolId(idx ? [] : pItemIds, ids),
+    hasCards: ids.some(Boolean),
+  })).filter(({ index, pIdolId, hasCards }) => index === 0 || pIdolId || hasCards);
+  modals.openStaminaModal(slotsMeta, (total) => {
+    params[3] = total;
+    syncInputsFromState();
+    renderAll();
+  });
+};
+
+$('clearBeans').onclick = () => {
+  customizationGroups = skillCardIdGroups.map(() => [{}, {}, {}, {}, {}, {}]);
+  renderAll();
+};
+$('clearAll').onclick = () => {
+  pItemIds = [0, 0, 0, 0];
+  pDrinkIds = [0, 0, 0];
+  pDrinkTurns = [0, 0, 0];
+  startStamina = null;
+  skillCardIdGroups = [[0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]];
+  customizationGroups = [[{}, {}, {}, {}, {}, {}], [{}, {}, {}, {}, {}, {}]];
+  syncInputsFromState();
+  renderAll();
+};
+$('example').onclick = loadExample;
+$('copyUrl').onclick = () => {
+  syncLinkState();
+  const rel = getSimulatorUrl(buildLoadoutObj(), linkLoadouts || []);
+  const qs = rel.includes('?') ? rel.slice(rel.indexOf('?')) : '';
+  const full = `${location.origin}${location.pathname}${qs}`;
+  copyText(full, '已复制完整编成链接（打开即可直接还原编成与加豆）。', 'status');
+};
+
+$('stratAuto').onclick = () => { simStrategy = 'auto'; renderRunControls(); };
+$('stratManual').onclick = () => { simStrategy = 'manual'; renderRunControls(); };
+
+$('editor').onsubmit = (e) => {
+  e.preventDefault();
+  if (simStrategy === 'manual') startManualPlay();
+  else startAutoSimulation();
+};
+
 $('cancel').onclick = () => {
   activeWorker?.terminate();
   activeWorker = null;
-  running(false);
+  $('cancel').hidden = true;
+  $('progress').hidden = true;
+  renderRunControls();
   $('status').textContent = '已取消模拟';
 };
-async function api(path, options) {
-  const response = await fetch(path, options);
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error);
-  return data;
-}
+
 $('share').onclick = async () => {
-  const snapshot = latest;
+  if (!latestSim || $('share').disabled) return;
+  const snapshot = buildSnapshotForShare(latestSim);
+  if (!snapshot) {
+    $('shareFeedback').textContent = '群聊短码仅支持标准竞技场 2 行编成，当前模式请点页面上方「复制编成 URL」分享。';
+    return;
+  }
+  $('share').disabled = true;
+  $('shareFeedback').textContent = '正在保存结果快照…';
   try {
-    const { code } = await api('/api/snapshots', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(snapshot) });
-    if (snapshot !== latest) return;
+    const { code } = await api('/api/snapshots', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(snapshot),
+    });
     $('code').textContent = code;
     $('shareBox').hidden = false;
-    $('shareStatus').textContent = '已保存结果快照。';
-  } catch (error) {
-    $('shareStatus').textContent = error.message;
+    $('shareFeedback').textContent = '已保存结果快照，可复制短码在群内出图或导入。';
+  } catch (err) {
+    $('shareFeedback').textContent = err.message;
+  } finally {
+    $('share').disabled = false;
   }
 };
-async function copyText(value, message) {
-  try {
-    await navigator.clipboard.writeText(value);
-    $('shareStatus').textContent = message;
-  } catch {
-    $('shareStatus').textContent = '请手动复制：' + value;
-  }
-}
 $('copy').onclick = () => copyText($('code').textContent, '已复制竞技场分享码。');
 $('recommend').onclick = () => copyText('竞技场推荐添加 ' + $('code').textContent, '已复制推荐指令，请在群里发送给 Bot。');
-$('importForm').onsubmit = async (event) => {
-  event.preventDefault();
+
+$('image').onclick = async () => {
+  if (!latestSim?.snapshot) return;
+  $('image').disabled = true;
+  try {
+    await resultsView.drawSnapshotCanvas(latestSim.snapshot, latestSim.idolId);
+    $('imageDialog').showModal();
+  } finally {
+    $('image').disabled = false;
+  }
+};
+
+$('importForm').onsubmit = async (e) => {
+  e.preventDefault();
   const code = $('importCode').value.trim().toLowerCase();
   if (!/^a[0-9a-f]{10}$/.test(code)) {
     $('shareStatus').textContent = '请输入以 a 开头的竞技场短码。';
@@ -262,83 +994,51 @@ $('importForm').onsubmit = async (event) => {
   }
   try {
     const snapshot = await api('/api/snapshots/' + code);
-    const { loadout: configuration } = snapshot;
-    const supported = stageById.has(configuration.stageId);
-    if (supported) {
-      $('stage').value = configuration.stageId;
-      configuration.params.forEach((value, i) => { numeric[i].value = value; });
-      numeric[4].value = Math.round(configuration.supportBonus * 1000) / 10;
-      $('runs').value = snapshot.result.runs;
-      slots = [configuration.pItemIds, ...configuration.skillCardIdGroups];
-      renderEditor();
+    const cfg = snapshot.loadout;
+    const st = Stages.getById(cfg.stageId);
+    if (st) {
+      applyLoadoutObj({
+        stageId: cfg.stageId,
+        enterPercents: false,
+        supportBonus: cfg.supportBonus,
+        params: cfg.params,
+        pItemIds: cfg.pItemIds,
+        skillCardIdGroups: cfg.skillCardIdGroups,
+        customizationGroups: cfg.customizationGroups,
+      });
     }
-    display(snapshot);
+    latestSim = {
+      stageObj: st || snapshot.stage,
+      fullLoadout: buildLoadoutObj(),
+      config: computeStageConfig(),
+      idolId: computeStageConfig()?.idol?.idolId || 0,
+      rawResult: snapshot.result,
+      snapshot,
+    };
+    resultsView.renderAutoResult(latestSim);
     $('code').textContent = code;
     $('shareBox').hidden = false;
-    $('shareStatus').textContent = supported ? '已用短码还原原始编成和结果。' : '已还原结果。当前引擎没有该舞台的可选配置。';
-  } catch (error) {
-    $('shareStatus').textContent = error.message;
+    $('shareStatus').textContent = st ? '已用短码还原原始编成、加豆与结果。' : '已还原结果（当前引擎无该舞台配置）。';
+  } catch (err) {
+    $('shareStatus').textContent = err.message;
   }
 };
-async function drawImage(snapshot) {
-  const canvas = $('resultImage');
-  const ctx = canvas.getContext('2d');
-  const { result, loadout: configuration } = snapshot;
-  const background = ctx.createLinearGradient(0, 0, 960, 590);
-  background.addColorStop(0, '#22334d');
-  background.addColorStop(1, '#121924');
-  ctx.fillStyle = background;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  function write(content, x, y, size, color = '#edf4fd', width = 868) {
-    ctx.font = '600 ' + size + 'px "Microsoft YaHei", sans-serif';
-    ctx.fillStyle = color;
-    ctx.fillText(content, x, y, width);
-  }
-  write('GKMS BOX  /  竞技场模拟', 46, 54, 32);
-  write(stageLabel(snapshot.stage) + '  ·  ' + num.format(result.runs) + ' 次', 46, 94, 22, '#a9c3e6');
-  write('平均分  ' + num.format(result.mean), 46, 153, 38);
-  write('中位数  ' + num.format(result.median), 490, 153, 38);
-  const highest = Math.max(1, ...result.bins);
-  result.bins.forEach((value, i) => {
-    const height = value / highest * 106;
-    ctx.fillStyle = '#8fc8f4';
-    ctx.fillRect(46 + 73 * i, 283 - height, 63, height);
-  });
-  write('最低 ' + num.format(result.min) + '  ·  最高 ' + num.format(result.max), 46, 309, 19, '#a9c3e6');
-  const [vo, da, vi, stamina] = configuration.params;
-  write('Vo ' + vo + '   Da ' + da + '   Vi ' + vi + '   体力 ' + stamina + '   支援 +' + Math.round(configuration.supportBonus * 1000) / 10 + '%', 46, 344, 20);
-  const groups = [configuration.pItemIds, ...configuration.skillCardIdGroups];
-  await Promise.all(groups.flatMap((group, i) => {
-    const y = 369 + i * 105;
-    write(labels[i], 46, y, 16, '#a9c3e6');
-    return group.map(async (id, index) => {
-      if (!id) return;
-      const x = 46 + 175 * index;
-      const icon = iconFor(i, { id });
-      try {
-        await icon.decode().catch(() => icon.decode());
-        ctx.drawImage(icon, x, y + 8, 56, 56);
-      } catch {}
-      write(snapshot.names[i][index], x, y + 83, 16, '#edf4fd', 163);
-    });
-  }));
-  write('网页模拟结果 · 非官方估算 · 引擎 ' + result.revision, 46, 704, 17, '#a9c3e6');
-  $('download').href = canvas.toDataURL('image/png');
-}
-$('image').onclick = async () => {
-  $('image').disabled = true;
-  try {
-    await drawImage(latest);
-    $('imageDialog').showModal();
-  } finally {
-    $('image').disabled = false;
-  }
-};
-example();
-const query = new URLSearchParams(location.search);
-const sharedCode = query.get('code')?.trim().toLowerCase();
+
+// 初始化加载：优先 URL 短码 ?code= -> 其次 URL 编成参数 -> 否则载入示例编成
+const urlParams = new URLSearchParams(location.search);
+const sharedCode = urlParams.get('code')?.trim().toLowerCase();
 if (sharedCode && /^a[0-9a-f]{10}$/.test(sharedCode)) {
+  loadExample();
   $('importCode').value = sharedCode;
   await $('importForm').onsubmit(new Event('submit'));
-  if (latest && query.get('view') === 'image') $('image').click();
+  if (latestSim && urlParams.get('view') === 'image') $('image').click();
+} else if (urlParams.has('cards') || urlParams.has('stage') || urlParams.has('items')) {
+  try {
+    const parsed = loadoutFromSearchParams(urlParams);
+    applyLoadoutObj(parsed);
+  } catch {
+    loadExample();
+  }
+} else {
+  loadExample();
 }

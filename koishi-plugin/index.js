@@ -496,6 +496,29 @@ async function writeFileAtomicWithBackup(filePath, content) {
   }
 }
 
+async function writeJsonBatchWithRollback(updates) {
+  const written = [];
+  try {
+    for (const [target, data] of updates) {
+      const existed = fs.existsSync(target);
+      await writeFileAtomicWithBackup(target, JSON.stringify(data, null, 2));
+      written.push({ target, existed });
+    }
+  } catch (error) {
+    const failures = [];
+    for (const { target, existed } of written.reverse()) {
+      try {
+        if (existed) await fs.promises.rename(`${target}.bak-prev`, target);
+        else await fs.promises.unlink(target);
+      } catch (rollbackError) {
+        failures.push(rollbackError);
+      }
+    }
+    if (failures.length) throw new AggregateError([error, ...failures], '卡表更新失败，部分文件回滚失败');
+    throw error;
+  }
+}
+
 function resolveSlangCooldownKey(session) {
   const platform = (session && session.platform) || 'unknown';
   if (session && session.guildId) {
@@ -581,6 +604,7 @@ function buildHelpMessage(config, catalog) {
     `5. @${bot} 解绑box — 清除已绑定的数据`,
     `6. @${bot} hif配卡 <P卡名/角色+流派> [1sp|2sp|3sp] [hp1_参数码] — 根据已绑定的 BOX 生成最优 6 配卡拼图`,
     `7. @${bot} 黑话 / 黑话表 — 获取 S 卡社区黑话对照长图（群共享 2 分钟冷却）`,
+    `8. @${bot} 竞技场推荐 [赛季号] / 竞技场出图 <短码> — 查看本群竞技场推荐或渲染网页模拟结果图`,
     '',
     `当前收录：支援卡 ${catalog.support.length} 张 · P卡与皮肤 ${catalog.cidol.length} 项`,
   ];
@@ -751,11 +775,13 @@ async function sendAndAutoRecall(ctx, session, payload, recallSeconds, logger, l
 
 function apply(ctx, config) {
   const logger = ctx.logger('gkms-box');
+  let solver = null;
   const handleArena = installArena(ctx, config, {
     canTriggerInSession, isAdminSession, textReply, renderer, logger,
-    imageReply: (buffer, link) => [
+    getPendingCount: () => (solver ? solver.pending.size : 0) + renderer.getPendingRenderCount(),
+    imageReply: (buffer, code) => [
       h.image(buffer, 'image/jpeg', { title: 'gkms_arena.jpg' }),
-      h.text('\n打开编成：' + link),
+      h.text('\n竞技场短码：' + code + '（可在网页竞技场模拟页输入短码还原）'),
     ],
   });
   const dataDir = resolveDataDir(ctx.baseDir, config.dataDir);
@@ -775,6 +801,9 @@ function apply(ctx, config) {
     return;
   }
 
+  const { HifWorker } = require('./hif-worker');
+  solver = new HifWorker();
+  ctx.on?.('dispose', () => solver.close());
   let hifEngine = null;
   try {
     hifEngine = HifPlanner.loadHifEngine(dataDir);
@@ -892,6 +921,7 @@ function apply(ctx, config) {
         }
 
         // 流程 A：可选同步上游卡池目录（失败自动降级使用本地目录）
+        let nextCatalog = catalog;
         let catalogStatusText = '沿用本地目录（未开启在线同步）';
         if (config.syncUpstreamCatalog !== false) {
           try {
@@ -907,30 +937,11 @@ function apply(ctx, config) {
             ) {
               throw new Error('上游返回卡池数量异常');
             }
-            const nextDataRoot = path.join(dataDir, 'data');
-            await writeFileAtomicWithBackup(
-              path.join(nextDataRoot, 'characters.json'),
-              JSON.stringify(up.characters || catalog.characters, null, 2)
-            );
-            await writeFileAtomicWithBackup(
-              path.join(nextDataRoot, 'support.json'),
-              JSON.stringify(up.support, null, 2)
-            );
-            await writeFileAtomicWithBackup(
-              path.join(nextDataRoot, 'cidol.json'),
-              JSON.stringify(up.cidol, null, 2)
-            );
-            if (up.meta) {
-              await writeFileAtomicWithBackup(
-                path.join(nextDataRoot, 'meta.json'),
-                JSON.stringify(up.meta, null, 2)
-              );
-            }
             const nextSupportByKey = {};
             for (const c of up.support) nextSupportByKey[c.key] = c;
             const nextCidolByKey = {};
             for (const s of up.cidol) nextCidolByKey[s.key] = s;
-            catalog = {
+            nextCatalog = {
               characters: up.characters || catalog.characters,
               support: up.support,
               supportByKey: nextSupportByKey,
@@ -952,7 +963,7 @@ function apply(ctx, config) {
         let nextEngine;
         const hifTargetPath = path.join(dataDir, 'data', 'hif_cards.json');
         try {
-          extracted = HifXlsxImporter.extractHifCardsFromXlsx(xlsxPath, catalog.support);
+          extracted = HifXlsxImporter.extractHifCardsFromXlsx(xlsxPath, nextCatalog.support);
           extractedPayload = {
             source: extracted.source,
             cardCount: extracted.cardCount,
@@ -975,7 +986,17 @@ function apply(ctx, config) {
         );
         const addedCards = extracted.cards.filter((c) => c.supportKey && !prevKeys.has(c.supportKey));
 
-        await writeFileAtomicWithBackup(hifTargetPath, JSON.stringify(extractedPayload, null, 2));
+        const updates = [];
+        if (nextCatalog !== catalog) {
+          for (const key of ['characters', 'support', 'cidol', 'meta']) {
+            if (nextCatalog[key] !== catalog[key]) {
+              updates.push([path.join(dataDir, 'data', `${key}.json`), nextCatalog[key]]);
+            }
+          }
+        }
+        updates.push([hifTargetPath, extractedPayload]);
+        await writeJsonBatchWithRollback(updates);
+        catalog = nextCatalog;
         hifEngine = nextEngine;
         HifPlanner.clearHifEngineCache();
 
@@ -1330,7 +1351,7 @@ function apply(ctx, config) {
         }
       }
 
-      if (renderer.getPendingRenderCount() >= MAX_RENDER_PENDING) {
+      if (solver.pending.size + renderer.getPendingRenderCount() >= MAX_RENDER_PENDING) {
         return textReply('当前查box排队较多，请稍后再试。');
       }
 
@@ -1480,7 +1501,7 @@ function apply(ctx, config) {
         }
       }
 
-      if (renderer.getPendingRenderCount() >= MAX_RENDER_PENDING) {
+      if (solver.pending.size + renderer.getPendingRenderCount() >= MAX_RENDER_PENDING) {
         return textReply('当前生成排队较多，请稍后再试。');
       }
 
@@ -1504,7 +1525,7 @@ function apply(ctx, config) {
           : baseSolveOptions;
       let solved;
       try {
-        solved = HifPlanner.solveBestHifDeck(resolved.idol, boxLbs, hifEngine, catalog.supportByKey, solveOptions);
+        solved = await solver.solve(resolved.idol, boxLbs, hifEngine, catalog.supportByKey, solveOptions);
       } catch (err) {
         clearOwnedCooldown();
         logger.error('HIF 配卡求解失败：%s', err && err.stack ? err.stack : err);
@@ -1578,6 +1599,7 @@ module.exports = {
   parseUpdateCardsCommand,
   resolveSafeXlsxPath,
   writeFileAtomicWithBackup,
+  writeJsonBatchWithRollback,
   resolveSlangCooldownKey,
   formatSummaryText,
   fetchShortBindRecord,
