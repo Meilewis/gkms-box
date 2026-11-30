@@ -29,12 +29,12 @@ export const stageEnvironments = {
 // Use a separate ID namespace until the simulator upstream assigns stage IDs.
 export const previewStages = [
   {
-    id: 's57-preview-1', season: 57, stage: 1, plan: 'sense', criteria: '0.35,0.20,0.45', totalTurns: 12,
+    id: 's57-preview-1', type: 'contest', preview: true, season: 57, stage: 1, plan: 'sense', criteria: '0.35,0.20,0.45', totalTurns: 12,
     item: '初星オブジェ（銀）',
     effects: ['使用精神技能卡后，若好调剩余至少 8 回合，集中 +6，并在 5 回合后和 6 回合后各获得参数 +10。每场最多触发 3 次。'],
   },
   {
-    id: 's57-preview-2', season: 57, stage: 2, plan: 'logic', criteria: '0.45,0.20,0.35', totalTurns: 12,
+    id: 's57-preview-2', type: 'contest', preview: true, season: 57, stage: 2, plan: 'logic', criteria: '0.45,0.20,0.35', totalTurns: 12,
     item: '初星ライト（紫）',
     effects: [
       '连续使用主动技能卡时，下一张符合条件的主动技能卡效果额外发动 1 次（限 N／R／SR／SSR，持续 1 回合）。',
@@ -42,7 +42,7 @@ export const previewStages = [
     ],
   },
   {
-    id: 's57-preview-3', season: 57, stage: 3, plan: 'anomaly', criteria: '0.45,0.20,0.35', totalTurns: 12,
+    id: 's57-preview-3', type: 'contest', preview: true, season: 57, stage: 3, plan: 'anomaly', criteria: '0.45,0.20,0.35', totalTurns: 12,
     item: '初星フラッグ（青）',
     effects: ['使用带「强气」效果的技能卡时，全力值 +5。卡组中带「强气」效果的技能卡获得参数增加值 +25、增加次数 +1。每场最多触发 2 次。'],
   },

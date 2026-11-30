@@ -1,9 +1,10 @@
 import * as Core from './core.bundle.js?v=20261130-v3';
-import { previewStages, stageEnvironments } from './stage-environments.js?v=20261130-v3';
+import { previewStages, stageEnvironments } from './stage-environments.js?v=20261201-v4';
 import {
   ASSET_VER,
   INDICATION_ZH,
   PLAN_LABELS,
+  PLAN_BADGE_LABELS,
   TURN_TYPE_ZH,
   el,
   beanCountOf,
@@ -14,9 +15,9 @@ import {
   iconImg,
   normalizeCustObject,
   pctFmt,
-} from './arena-i18n.js?v=20261130-v3';
-import { createModals } from './arena-modals.js?v=20261130-v3';
-import { createResultsView } from './arena-results.js?v=20261130-v3';
+} from './arena-i18n.js?v=20261201-v4';
+import { createModals } from './arena-modals.js?v=20261201-v4';
+import { createResultsView } from './arena-results.js?v=20261201-v4';
 
 const $ = (id) => document.getElementById(id);
 const {
@@ -237,9 +238,16 @@ const resultsView = createResultsView(Core, {
 });
 
 function renderStageHeader(stage, config) {
+  const planKey = ['sense', 'logic', 'anomaly'].includes(stage.plan) ? stage.plan : 'free';
+  const planBadgeText = PLAN_BADGE_LABELS[planKey] || PLAN_LABELS[planKey] || '不限流派';
   $('stageTitle').textContent = formatStageTitle(stage);
-  const planName = PLAN_LABELS[stage.plan] || stage.plan || '不限流派';
-  $('plan').textContent = previewStage ? `${planName} · 预览` : `${planName} · ${formatStageShort(stage)}`;
+  const badge = $('stagePlanBadge');
+  badge.textContent = previewStage ? `${planBadgeText} · 预览` : planBadgeText;
+  badge.className = `plan-badge plan-${planKey}`;
+  $('stageBtn').className = `stage-trigger plan-${planKey}`;
+  const planTag = $('plan');
+  planTag.textContent = previewStage ? `${planBadgeText} · 预览` : `${planBadgeText} · ${formatStageShort(stage)}`;
+  planTag.className = `tag plan-badge plan-${planKey}`;
 
   const cr = stage.criteria && typeof stage.criteria === 'object'
     ? [stage.criteria.vocal, stage.criteria.dance, stage.criteria.visual]

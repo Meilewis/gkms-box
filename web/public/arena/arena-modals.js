@@ -1,6 +1,7 @@
 import {
   MAX_BEANS,
   PLAN_LABELS,
+  PLAN_BADGE_LABELS,
   RARITY_RANK,
   SOURCE_LABELS,
   STAGE_TYPE_LABELS,
@@ -13,7 +14,7 @@ import {
   formatStageTitle,
   iconImg,
   pctFmt,
-} from './arena-i18n.js?v=20261130-v3';
+} from './arena-i18n.js?v=20261201-v4';
 
 const TRUE_END_SCENARIOS = [
   ['hajime', '初'],
@@ -66,12 +67,28 @@ export function createModals(Core, previewStages) {
   const pIdolById = new Map(allPIdols.map((p) => [p.id, p]));
   const idolById = new Map(allIdols.map((i) => [i.id, i]));
 
-  // ---------------- 1. 舞台选择与自定义舞台弹窗 ----------------
-  const stageDialog = document.getElementById('stageDialog');
+  // ---------------- 1. 舞台下拉条与自定义舞台 ----------------
+  const stageDropdown = document.getElementById('stageDropdown');
+  const stageMenu = document.getElementById('stageDropdownMenu');
+  const stageBtn = document.getElementById('stageBtn');
   let stageTab = 'contest';
   let stagePickCb = null;
   let stageCurrent = null;
   let stageLoadout = null;
+
+  function closeStageDropdown() {
+    if (!stageMenu) return;
+    stageMenu.hidden = true;
+    stageBtn?.setAttribute('aria-expanded', 'false');
+  }
+
+  document.addEventListener('click', (e) => {
+    if (!stageMenu || stageMenu.hidden) return;
+    if (stageDropdown && !stageDropdown.contains(e.target)) closeStageDropdown();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && stageMenu && !stageMenu.hidden) closeStageDropdown();
+  });
 
   function groupedStages() {
     const all = [...Stages.getAll()].sort((a, b) => {
@@ -142,32 +159,37 @@ export function createModals(Core, previewStages) {
 
   function buildStageOptionButton(st, isPreview) {
     const isSelected = stageCurrent && String(stageCurrent.id) === String(st.id);
-    const btn = el('button', '', 'stage-opt' + (isSelected ? ' selected' : ''));
+    const planKey = ['sense', 'logic', 'anomaly'].includes(st.plan) ? st.plan : 'free';
+    const btn = el('button', '', `stage-opt plan-${planKey}` + (isSelected ? ' selected' : ''));
     btn.type = 'button';
+    btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', String(isSelected));
     const top = el('div', '', 'stage-opt-top');
-    top.append(
-      el('strong', formatStageTitle(st)),
-      el('span', (PLAN_LABELS[st.plan] || st.plan || '不限') + (isPreview ? ' · 预览' : ''), 'tag')
+    const left = el('div', '', 'stage-opt-left');
+    const planLabel = (PLAN_BADGE_LABELS[planKey] || PLAN_LABELS[planKey] || '不限流派') + (isPreview ? ' · 预览' : '');
+    left.append(
+      el('span', planLabel, `plan-badge plan-${planKey}`),
+      el('strong', formatStageTitle(st), 'stage-opt-name')
     );
     const cr = st.criteria && typeof st.criteria === 'object'
       ? [st.criteria.vocal, st.criteria.dance, st.criteria.visual]
       : String(st.criteria || '0.33,0.33,0.34').split(',').map(Number);
+    let turnsText = '';
+    if (st.turnCounts && typeof st.turnCounts === 'object') {
+      turnsText = `${(st.turnCounts.vocal || 0) + (st.turnCounts.dance || 0) + (st.turnCounts.visual || 0)} 回合`;
+    } else if (st.totalTurns) {
+      turnsText = `${st.totalTurns} 回合`;
+    }
+    top.append(left, el('span', `Vo ${pctFmt.format(cr[0] || 0)} / Da ${pctFmt.format(cr[1] || 0)} / Vi ${pctFmt.format(cr[2] || 0)}${turnsText ? ' · ' + turnsText : ''}`, 'sub stage-opt-meta'));
     const bar = el('div', '', 'criteria mini-criteria');
     cr.forEach((w) => {
       const s = el('span', '');
       s.style.flexGrow = Number(w) || 0.01;
       bar.append(s);
     });
-    const metaParts = [`Vo ${pctFmt.format(cr[0] || 0)} / Da ${pctFmt.format(cr[1] || 0)} / Vi ${pctFmt.format(cr[2] || 0)}`];
-    if (st.turnCounts && typeof st.turnCounts === 'object') {
-      const total = (st.turnCounts.vocal || 0) + (st.turnCounts.dance || 0) + (st.turnCounts.visual || 0);
-      metaParts.push(`共 ${total} 回合`);
-    } else if (st.totalTurns) {
-      metaParts.push(`共 ${st.totalTurns} 回合`);
-    }
-    btn.append(top, bar, el('span', metaParts.join(' · '), 'sub'));
+    btn.append(top, bar);
     btn.onclick = () => {
-      stageDialog.close();
+      closeStageDropdown();
       stagePickCb?.(isPreview ? { preview: st } : { stageId: st.id });
     };
     return btn;
@@ -301,7 +323,7 @@ export function createModals(Core, previewStages) {
           return;
         }
       }
-      stageDialog.close();
+      closeStageDropdown();
       stagePickCb?.({
         stageId: 'custom',
         customStage: {
@@ -320,12 +342,19 @@ export function createModals(Core, previewStages) {
   }
 
   function openStageModal(currentStage, loadout, onPick) {
+    if (stageMenu && !stageMenu.hidden) {
+      closeStageDropdown();
+      return;
+    }
     stageCurrent = currentStage;
     stageLoadout = loadout;
     stagePickCb = onPick;
     stageTab = currentStage?.id === 'custom' ? 'custom' : (currentStage?.type || 'contest');
     renderStageDialog();
-    stageDialog.showModal();
+    stageMenu.hidden = false;
+    stageBtn?.setAttribute('aria-expanded', 'true');
+    const selectedEl = stageMenu.querySelector('.stage-opt.selected');
+    if (selectedEl) selectedEl.scrollIntoView({ block: 'nearest' });
   }
 
   // ---------------- 2. 选卡 / 选道具 / 选饮料 + 自定义强化（加豆）合一弹窗 ----------------
@@ -857,7 +886,6 @@ export function createModals(Core, previewStages) {
   }
 
   // 绑定基础关闭按钮
-  document.getElementById('closeStageDialog').onclick = () => stageDialog.close();
   document.getElementById('closePicker').onclick = () => pickerDialog.close();
   document.getElementById('closeStamina').onclick = () => staminaDialog.close();
   document.getElementById('closeManualModal').onclick = () => manualDialog.close();

@@ -1,6 +1,6 @@
 // 竞技场模拟器简体中文术语、图标与通用工具函数
 
-export const ASSET_VER = '20261130-v3';
+export const ASSET_VER = '20261201-v4';
 export const MAX_BEANS = 3;
 export const numFmt = new Intl.NumberFormat('zh-CN');
 export const pctFmt = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
@@ -9,6 +9,13 @@ export const PLAN_LABELS = {
   sense: '感性',
   logic: '理性',
   anomaly: '非凡',
+  free: '不限流派',
+};
+
+export const PLAN_BADGE_LABELS = {
+  sense: '感性 Sense',
+  logic: '理性 Logic',
+  anomaly: '非凡 Anomaly',
   free: '不限流派',
 };
 

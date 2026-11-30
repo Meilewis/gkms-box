@@ -9,7 +9,7 @@ import {
   iconImg,
   loadCanvasIcon,
   numFmt,
-} from './arena-i18n.js?v=20261130-v3';
+} from './arena-i18n.js?v=20261201-v4';
 
 const HISTORY_STORAGE_KEY = 'gkms-box.arena.history.v1';
 const MAX_HISTORY = 20;

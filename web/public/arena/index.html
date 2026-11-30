@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>竞技场模拟器 · GKMS Box</title>
-  <link rel="stylesheet" href="./arena.css?v=20261130-v3">
-  <script type="module" src="./arena.js?v=20261130-v3"></script>
+  <link rel="stylesheet" href="./arena.css?v=20261201-v4">
+  <script type="module" src="./arena.js?v=20261201-v4"></script>
 </head>
 <body>
   <header class="top">
@@ -38,10 +38,19 @@
             <h2>舞台设置</h2>
             <span id="plan" class="tag"></span>
           </div>
-          <button type="button" id="stageBtn" class="stage-trigger">
-            <span id="stageTitle">加载中…</span>
-            <span class="sub">切换 / 自定义舞台 ▾</span>
-          </button>
+          <div class="stage-dropdown" id="stageDropdown">
+            <button type="button" id="stageBtn" class="stage-trigger" aria-expanded="false" aria-haspopup="listbox">
+              <span class="stage-trigger-main">
+                <span id="stagePlanBadge" class="plan-badge">非凡</span>
+                <span id="stageTitle">加载中…</span>
+              </span>
+              <span class="stage-caret">切换舞台 ▾</span>
+            </button>
+            <div id="stageDropdownMenu" class="stage-dropdown-menu" hidden>
+              <div id="stageTabs" class="picker-filters stage-dd-tabs"></div>
+              <div id="stageModalBody" class="stage-dd-body"></div>
+            </div>
+          </div>
           <div class="criteria" id="criteria" aria-hidden="true"></div>
           <details class="stage-environment" open>
             <summary>场地环境与回合信息</summary>
@@ -205,17 +214,7 @@
     </footer>
   </main>
 
-  <!-- 弹窗 1：舞台选择与自定义 -->
-  <dialog id="stageDialog">
-    <div class="heading">
-      <h2>选择舞台</h2>
-      <button id="closeStageDialog" class="secondary" type="button">关闭</button>
-    </div>
-    <div id="stageTabs" class="picker-filters"></div>
-    <div id="stageModalBody"></div>
-  </dialog>
-
-  <!-- 弹窗 2：选卡/道具/饮料 + 自定义强化（加豆）合一弹窗 -->
+  <!-- 弹窗 1：选卡/道具/饮料 + 自定义强化（加豆）合一弹窗 -->
   <dialog id="picker">
     <div class="heading">
       <div><h2 id="pickerTitle"></h2><span id="pickerCount" class="sub"></span></div>
