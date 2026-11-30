@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>竞技场模拟 · GKMS Box</title>
+  <link rel="stylesheet" href="./arena.css">
+  <script type="module" src="./arena.js"></script>
+</head>
+<body>
+  <header class="top"><div class="shell top-inner"><b class="brand"><span>◇</span> GKMS BOX</b><a class="button secondary" href="../">返回 BOX</a></div></header>
+  <main class="shell">
+    <div class="intro"><div><h1>竞技场模拟</h1><p>配置舞台与编成，在浏览器里模拟得分。</p></div><button type="button" id="example" class="secondary">载入示例编成</button></div>
+    <div class="layout">
+      <form id="editor" class="panel editor">
+        <section class="stage">
+          <div class="heading"><h2>舞台设置</h2><span id="plan" class="tag"></span></div>
+          <label class="stage-select">赛季与舞台<select id="stage"></select></label>
+          <div class="criteria" id="criteria" aria-hidden="true"></div>
+          <div class="stats">
+            <label class="vo">声乐 Vo<input type="number" min="0" max="99999" value="2700" required></label>
+            <label class="da">舞蹈 Da<input type="number" min="0" max="99999" value="800" required></label>
+            <label class="vi">视觉 Vi<input type="number" min="0" max="99999" value="2000" required></label>
+            <label>体力<input type="number" min="1" max="999" value="50" required></label>
+            <label>支援加成 %<input type="number" min="0" max="100" step="0.1" value="10" required></label>
+          </div>
+        </section>
+        <section class="deck">
+          <div class="heading"><h2>编成</h2><span id="idol" class="sub"></span></div>
+          <div id="slots"></div>
+        </section>
+        <section class="run">
+          <label>运行次数<select id="runs"><option>100</option><option selected>500</option><option>1000</option><option>2000</option><option>4000</option></select></label>
+          <button id="run" type="submit">开始模拟</button>
+          <button id="cancel" class="secondary" type="button" hidden>取消</button>
+          <progress id="progress" value="0" max="100" hidden></progress>
+          <p id="status" role="status"></p>
+        </section>
+      </form>
+      <aside>
+        <section class="panel result-panel">
+          <div class="heading"><h2>模拟结果</h2><span class="tag" id="runLabel">待模拟</span></div>
+          <div id="empty">运行模拟后，这里会显示平均分、中位数和分数分布。</div>
+          <div id="result" hidden>
+            <div class="summary"><div><span>平均分</span><strong id="mean"></strong></div><div><span>中位数</span><strong id="median"></strong></div></div>
+            <div id="chart" class="chart" role="img"></div><div id="range" class="range"></div>
+            <p id="version" class="sub"></p>
+            <div class="actions"><button id="share">生成分享码</button><button id="image" class="secondary">预览结果图</button></div>
+            <div id="shareBox" class="share-box" hidden>
+              <code id="code"></code><button id="copy" class="secondary">复制短码</button>
+              <button id="recommend" class="secondary">复制推荐指令</button>
+              <p class="sub">在群里 @Bot 并发送指令，由 Bot 校验管理员身份后录入本群推荐。</p>
+            </div>
+          </div>
+        </section>
+        <section class="panel import-panel"><h2>用短码打开</h2><form id="importForm"><label class="sr-only" for="importCode">竞技场短码</label><input id="importCode" placeholder="输入竞技场短码" required><button class="secondary">打开</button></form><p id="shareStatus" role="status" class="sub"></p></section>
+      </aside>
+    </div>
+    <footer>模拟引擎和图标来自 <a href="https://github.com/gakumas-tools/gakumas-tools">Gakumas Tools</a> · <a href="./LICENSE.txt">引擎许可</a> · 非官方估算</footer>
+  </main>
+  <dialog id="picker"><div class="heading"><h2 id="pickerTitle"></h2><button id="closePicker" class="secondary" type="button" aria-label="关闭">关闭</button></div><input id="search" type="search" placeholder="搜索日文卡名或道具名" aria-label="搜索编成素材"><div id="choices"></div></dialog>
+  <dialog id="imageDialog"><div class="heading"><h2>群聊出图预览</h2><form method="dialog"><button class="secondary">关闭</button></form></div><canvas id="resultImage" width="960" height="730" aria-label="竞技场结果图"></canvas><a id="download" class="button" download="gkms-arena.png">下载 PNG</a></dialog>
+</body>
+</html>

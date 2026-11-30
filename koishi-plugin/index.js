@@ -8,6 +8,7 @@ const renderer = require('./renderer');
 const HifPlanner = require('./hif-planner');
 const HifParamsCodec = require('./hif-params-codec');
 const HifXlsxImporter = require('./hif-xlsx-importer');
+const { installArena, parseArenaCommand } = require('./arena');
 
 const name = 'gkms-box';
 const inject = {
@@ -750,6 +751,13 @@ async function sendAndAutoRecall(ctx, session, payload, recallSeconds, logger, l
 
 function apply(ctx, config) {
   const logger = ctx.logger('gkms-box');
+  const handleArena = installArena(ctx, config, {
+    canTriggerInSession, isAdminSession, textReply, renderer, logger,
+    imageReply: (buffer, link) => [
+      h.image(buffer, 'image/jpeg', { title: 'gkms_arena.jpg' }),
+      h.text('\n打开编成：' + link),
+    ],
+  });
   const dataDir = resolveDataDir(ctx.baseDir, config.dataDir);
   let catalog;
 
@@ -828,6 +836,8 @@ function apply(ctx, config) {
   ctx.middleware(async (session, next) => {
     const plainText = extractPlainText(session);
     if (!plainText) return next();
+    const arenaCommand = parseArenaCommand(plainText);
+    if (arenaCommand) return handleArena(session, next, arenaCommand);
 
     const isUpdateCards = parseUpdateCardsCommand(plainText);
     const isHelp = isUpdateCards ? false : /^(?:绑定|box帮助|boxhelp)$/i.test(plainText);

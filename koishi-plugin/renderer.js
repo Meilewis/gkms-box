@@ -1501,6 +1501,10 @@ async function renderSlangSheetImage({ getPage, dataDir, cards, supportCatalog, 
   return rendered;
 }
 
+function renderArenaImage({ getPage, html }) {
+  return renderHtmlWithLock({ getPage, html, viewportWidth: 960, label: '竞技场出图' });
+}
+
 module.exports = {
   MAX_JPEG_BYTES,
   RENDER_TIMEOUT_MS,
@@ -1509,6 +1513,7 @@ module.exports = {
   buildHifDeckHtml,
   buildSlangSheetHtml,
   renderBoxImage,
+  renderArenaImage,
   renderHifDeckImage,
   renderSlangSheetImage,
   getPendingRenderCount,

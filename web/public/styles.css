@@ -335,6 +335,19 @@ body {
   cursor: pointer;
   transition: all 0.18s ease;
 }
+.arena-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 10px;
+  color: #93c5fd;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  text-align: center;
+}
+.arena-link:hover { text-decoration: underline; }
+
 .tab-btn.active {
   background: linear-gradient(135deg, rgba(79, 70, 229, 0.92), rgba(14, 165, 233, 0.88));
   border-color: rgba(165, 180, 252, 0.7);
