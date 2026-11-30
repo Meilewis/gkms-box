@@ -108,8 +108,8 @@
     B36: 3,
     B37: 3,
     B38: 3,
-    B39: 8,
-    B40: 20,
+    B39: 16,
+    B40: 30,
     B41: 4,
     B42: 10,
     B43: 12,
@@ -729,10 +729,10 @@
     'B41', 'B42', 'B43', 'B44', 'B45', 'B46', 'B47', 'B50',
   ]);
 
-  function buildBaseRouteVars({ act, spSeq, extraDrinks = 0, baseDrinks = 20, actionOverrides = null }) {
+  function buildBaseRouteVars({ act, spSeq, extraDrinks = 0, baseDrinks = 30, actionOverrides = null }) {
     const r = { ...BASE_HIF_ACTIONS };
     const safeBaseDrinks =
-      typeof baseDrinks === 'number' && Number.isFinite(baseDrinks) && baseDrinks >= 0 ? baseDrinks : 20;
+      typeof baseDrinks === 'number' && Number.isFinite(baseDrinks) && baseDrinks >= 0 ? baseDrinks : 30;
     r.B33 = act.consult;
     r.B34 = act.supply;
     r.B31 = act.outing;
@@ -1122,7 +1122,7 @@
     const hifGlobalFlat = options.hifGlobalFlat ?? HIF_GLOBAL_FLAT_BONUS;
     const memPct = options.memPct || [11.2, 11.2, 0.0];
     const memFlat = options.memFlat || [0, 0, 80];
-    const baseDrinks = options.baseDrinks ?? 20;
+    const baseDrinks = options.baseDrinks ?? 30;
     const actionOverrides = options.actionOverrides || null;
     const customSummary = options.customSummary || '';
     const calcItem = options.calcItem !== undefined ? Boolean(options.calcItem) : true;

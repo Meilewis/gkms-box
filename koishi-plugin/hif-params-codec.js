@@ -85,8 +85,8 @@
         { key: 'B30', label: '营业次数', shortLabel: '营业', defaultVal: 6, min: 6, max: 6, step: 1, type: 'int', locked: true },
         { key: 'B32', label: '休息次数', shortLabel: '休息', defaultVal: 0, min: 0, max: 20, step: 1, type: 'int', actionKey: 'B32' },
         { key: 'B46', label: '进特别指导次数', shortLabel: '特别指导', defaultVal: 0, min: 0, max: 10, step: 1, type: 'int', actionKey: 'B46' },
-        { key: 'B39', label: '相谈买饮料', shortLabel: '相谈买饮料', defaultVal: 8, min: 0, max: 30, step: 1, type: 'int', actionKey: 'B39' },
-        { key: 'B40', label: '除开S卡道具获得的所有饮料数量', shortLabel: '非S卡道具饮料', defaultVal: 20, min: 0, max: 60, step: 1, type: 'int', isBaseDrinks: true },
+        { key: 'B39', label: '相谈买饮料', shortLabel: '相谈买饮料', defaultVal: 16, min: 0, max: 30, step: 1, type: 'int', actionKey: 'B39' },
+        { key: 'B40', label: '除开S卡道具获得的所有饮料数量', shortLabel: '非S卡道具饮料', defaultVal: 30, min: 0, max: 60, step: 1, type: 'int', isBaseDrinks: true },
       ],
     },
   ];

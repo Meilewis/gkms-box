@@ -89,10 +89,16 @@ test('HIF 引擎编译与 3000/3000 线性百分比校验通过', () => {
 
 test('HIF 求解引擎三组黄金基准与 Python v2 100% 一致且耗时 < 2.5s', () => {
   const engine = HifPlanner.loadHifEngine(PLUGIN_DIR);
+  const legacyBaselineOpts = { baseDrinks: 20, actionOverrides: { B39: 0 } };
 
-  // 1. 全 4 破 姬崎莉波 hrnm-3-017（含小饮料+16与三折叠+2）
+  // 0. 校验新默认参数（相谈买饮料 B39=16、基础饮料 B40=30）默认求解生效
+  const rDefault = HifPlanner.solveBestHifDeck(cidolByKey['hrnm-3-017'], null, engine, supportByKey);
+  assert.equal(rDefault.ok, true);
+  assert.equal(rDefault.result.rating.finalRating, 35488);
+
+  // 1. 全 4 破 姬崎莉波 hrnm-3-017（历史 Python v2 黄金基准：B39=0, B40=20，含小饮料+16与三折叠+2）
   const t1 = Date.now();
-  const r1 = HifPlanner.solveBestHifDeck(cidolByKey['hrnm-3-017'], null, engine, supportByKey);
+  const r1 = HifPlanner.solveBestHifDeck(cidolByKey['hrnm-3-017'], null, engine, supportByKey, legacyBaselineOpts);
   const dt1 = Date.now() - t1;
   assert.equal(r1.ok, true);
   assert.equal(r1.result.rating.finalRating, 35230);
@@ -106,7 +112,7 @@ test('HIF 求解引擎三组黄金基准与 Python v2 100% 一致且耗时 < 2.5
 
   // 2. 全 4 破 藤田琴音 fktn-3-013（含小饮料+16与三折叠+2）
   const t2 = Date.now();
-  const r2 = HifPlanner.solveBestHifDeck(cidolByKey['fktn-3-013'], null, engine, supportByKey);
+  const r2 = HifPlanner.solveBestHifDeck(cidolByKey['fktn-3-013'], null, engine, supportByKey, legacyBaselineOpts);
   const dt2 = Date.now() - t2;
   assert.equal(r2.ok, true);
   assert.equal(r2.result.rating.finalRating, 35198);
@@ -125,7 +131,7 @@ test('HIF 求解引擎三组黄金基准与 Python v2 100% 一致且耗时 < 2.5
   Object.assign(fullBoxLbs, dec.map);
 
   const t3 = Date.now();
-  const r3 = HifPlanner.solveBestHifDeck(cidolByKey['hrnm-3-017'], fullBoxLbs, engine, supportByKey);
+  const r3 = HifPlanner.solveBestHifDeck(cidolByKey['hrnm-3-017'], fullBoxLbs, engine, supportByKey, legacyBaselineOpts);
   const dt3 = Date.now() - t3;
   assert.equal(r3.ok, true);
   const res3 = r3.result;
@@ -324,16 +330,17 @@ test('HIF 参数编解码器前后端字节一致、边界拒绝与自定义求�
 
   const HifParamsCodec = require(pluginCodecPath);
 
-  // 1. 全默认编码为空字符串，且默认三属回忆固值为 80 (4×20)，B39 为 8，B41/B46 为 0
+  // 1. 全默认编码为空字符串，且默认三属回忆固值为 80 (4×20)，B39 为 16，B40 为 30，B41/B46 为 0
   const defaults = HifParamsCodec.getDefaultParams();
   assert.equal(defaults.mf3, 80);
-  assert.equal(defaults.B39, 8);
+  assert.equal(defaults.B39, 16);
+  assert.equal(defaults.B40, 30);
   assert.equal(defaults.B41, 0);
   assert.equal(defaults.B46, 0);
   assert.equal(HifParamsCodec.encodeHifParams(defaults), '');
 
   // 2. 仅编码非默认修改项并无损回环解码
-  const customParams = { ...defaults, mp1: 20, B40: 30, B39: 10, B44: 12 };
+  const customParams = { ...defaults, mp1: 20, B40: 35, B39: 10, B44: 12 };
   const code = HifParamsCodec.encodeHifParams(customParams);
   assert.ok(code.startsWith('hp1_'));
   assert.ok(code.length < 64);
@@ -341,9 +348,9 @@ test('HIF 参数编解码器前后端字节一致、边界拒绝与自定义求�
   const dec = HifParamsCodec.decodeHifParams(code);
   assert.equal(dec.ok, true);
   assert.equal(dec.code, code);
-  assert.deepEqual(dec.overrides, { mp1: 20, B39: 10, B40: 30, B44: 12 });
+  assert.deepEqual(dec.overrides, { mp1: 20, B39: 10, B40: 35, B44: 12 });
   assert.deepEqual(dec.solveOptions.memPct, [20, 11.2, 0]);
-  assert.equal(dec.solveOptions.baseDrinks, 30);
+  assert.equal(dec.solveOptions.baseDrinks, 35);
   assert.deepEqual(dec.solveOptions.actionOverrides, { B39: 10, B44: 12 });
 
   // 3. 安全拒收：B30 锁定不可改 / 未知键 / 越界 / 非整数 / 坏字符
@@ -889,7 +896,7 @@ test('配卡期间主线程可响应，连续任务复用线程并切换卡表',
     const first = solver.solve(idol, null, engine, supportByKey, {});
     const second = solver.solve(idol, null, { cards: engine.cards.slice(0, 5) }, {}, {});
     const result = await first;
-    assert.equal(result.result.rating.finalRating, 35230);
+    assert.equal(result.result.rating.finalRating, 35488);
     assert.ok(ticks >= 2);
     assert.equal((await second).ok, false);
     const broken = solver.solve(idol, null, { cards: [] }, {}, {});
@@ -897,7 +904,7 @@ test('配卡期间主线程可响应，连续任务复用线程并切换卡表',
     const failures = await Promise.allSettled([broken, queued]);
     assert.ok(failures.every((job) => job.status === 'rejected'));
     const recovered = await solver.solve(idol, null, engine, supportByKey, {});
-    assert.equal(recovered.result.rating.finalRating, 35230);
+    assert.equal(recovered.result.rating.finalRating, 35488);
     const third = solver.solve(idol, null, engine, supportByKey, {});
     solver.close();
     await assert.rejects(third, /disposed/);
