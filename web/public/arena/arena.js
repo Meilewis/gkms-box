@@ -1,4 +1,4 @@
-import { stageEnvironments } from './stage-environments.js?v=stage-1';
+import { previewStages, stageEnvironments } from './stage-environments.js?v=season-57-preview';
 
 const $ = (id) => document.getElementById(id);
 const catalog = await fetch('./catalog.json').then(res => res.json());
@@ -8,6 +8,8 @@ const numeric = [...document.querySelectorAll('.stats input')];
 const labels = ['P 道具', '主回忆 · 技能卡', '副回忆 · 技能卡'];
 const lengths = [4, 5, 5];
 const stageById = new Map(stages.map(s => [s.id, s]));
+const previewById = new Map(previewStages.filter(s => !stages.some(stage => stage.season === s.season && stage.stage === s.stage))
+  .map(s => [s.id, s]));
 const entries = [items, cards, cards];
 const num = new Intl.NumberFormat('zh-CN');
 let slots = lengths.map(length => Array(length).fill(0));
@@ -18,6 +20,7 @@ let selection;
 function stageLabel(stage) {
   return '第 ' + stage.season + ' 赛季 · 第 ' + stage.stage + ' 舞台';
 }
+for (const stage of previewById.values()) $('stage').add(new Option(stageLabel(stage) + '（预览）', stage.id));
 for (const stage of [...stages].reverse()) $('stage').add(new Option(stageLabel(stage), stage.id));
 $('stage').value = '195';
 
@@ -28,7 +31,8 @@ function element(tag, content, className) {
   return node;
 }
 function selectedStage() {
-  return stageById.get(Number($('stage').value));
+  const id = $('stage').value;
+  return previewById.get(id) || stageById.get(Number(id));
 }
 function entryAt(group, id) {
   return entries[group].find(entry => entry.id === id);
@@ -60,6 +64,14 @@ function renderStageEnvironment(stage) {
     row.append(element('span', label + ' ' + percent.format(weights[i]) + turns, label.toLowerCase()));
   });
   target.replaceChildren(row);
+  if (previewById.has(stage.id)) {
+    target.append(element('p', '共 ' + stage.totalTurns + ' 回合 · 场地道具 ' + stage.item, 'stage-turns'));
+    const effects = element('ul', '', 'stage-effects');
+    effects.append(...stage.effects.map(effect => element('li', effect)));
+    target.append(effects,
+      element('p', '下一期预览。各属性回合分配与首回合规则待核对，暂未开放跑分。', 'stage-preview-notice'));
+    return;
+  }
   if (!environment) {
     target.append(element('p', '该舞台暂无场地词条说明。', 'sub'));
     return;
@@ -73,7 +85,9 @@ function renderStageEnvironment(stage) {
 
 function renderEditor() {
   const stage = selectedStage();
-  $('plan').textContent = plans[stage.plan] || stage.plan;
+  const plan = plans[stage.plan] || stage.plan;
+  $('plan').textContent = previewById.has(stage.id) ? plan + ' · 预览' : plan;
+  $('run').disabled = Boolean(activeWorker) || previewById.has(stage.id);
   $('criteria').replaceChildren(...String(stage.criteria).split(',').map(weight => {
     const bar = element('span', '');
     bar.style.flexGrow = Number(weight);
@@ -165,7 +179,7 @@ function display(snapshot) {
   $('version').textContent = stageLabel(snapshot.stage) + ' · 引擎 ' + result.revision;
 }
 function running(on) {
-  $('run').disabled = on;
+  $('run').disabled = on || previewById.has(selectedStage().id);
   $('cancel').hidden = !on;
   $('progress').hidden = !on;
   if (on) $('progress').value = 0;
@@ -176,7 +190,7 @@ $('search').oninput = renderChoices;
 $('closePicker').onclick = () => $('picker').close();
 $('editor').onsubmit = (event) => {
   event.preventDefault();
-  if (activeWorker) return;
+  if (activeWorker || previewById.has(selectedStage().id)) return;
   const configuration = loadout();
   const runs = Number($('runs').value);
   const seed = 56_003;

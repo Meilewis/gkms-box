@@ -23,3 +23,4 @@ dialog{width:min(720px,calc(100% - 28px));max-height:85vh;border:1px solid var(-
 .stage-turns { margin: 5px 0; color: var(--muted); font-size: 12px; }
 .stage-effects { margin: 5px 0 0; padding-inline-start: 19px; font-size: 13px; }
 .stage-effects li + li { margin-top: 4px; }
+.stage-preview-notice { margin: 7px 0 0; color: var(--yellow); font-size: 12px; }
