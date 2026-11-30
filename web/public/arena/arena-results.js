@@ -9,7 +9,7 @@ import {
   iconImg,
   loadCanvasIcon,
   numFmt,
-} from './arena-i18n.js?v=20261201-v4';
+} from './arena-i18n.js?v=20261201-v5';
 
 const HISTORY_STORAGE_KEY = 'gkms-box.arena.history.v1';
 const MAX_HISTORY = 20;
@@ -110,7 +110,7 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
       svg.setAttribute('class', 'curve-svg');
       const poly = document.createElementNS(svgNS, 'polyline');
       poly.setAttribute('fill', 'none');
-      poly.setAttribute('stroke', '#85bfff');
+      poly.setAttribute('stroke', '#7cc4fa');
       poly.setAttribute('stroke-width', '2.5');
       poly.setAttribute('points', pts);
       svg.append(poly);
@@ -121,7 +121,7 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
         c.setAttribute('cx', x.toFixed(1));
         c.setAttribute('cy', y.toFixed(1));
         c.setAttribute('r', '3');
-        c.setAttribute('fill', '#fbbf24');
+        c.setAttribute('fill', '#f4b942');
         const t = document.createElementNS(svgNS, 'title');
         const stText = stamina[i] != null ? ` · 体力 ${Math.round(stamina[i])}` : '';
         t.textContent = `第 ${i + 1} 回合：均分 ${numFmt.format(Math.round(v))}${stText}`;
@@ -299,7 +299,9 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
         tbody.append(tr);
       }
       table.append(thead, tbody);
-      det.append(table);
+      const scrollWrap = el('div', '', 'table-scroll');
+      scrollWrap.append(table);
+      det.append(scrollWrap);
       return det;
     }
 

@@ -47,19 +47,88 @@
     shotItems: [],
     shotScannedFiles: 0,
     toastTimer: null,
+    toastHideTimer: null,
+    modalTimers: new Map(),
+    modalTriggers: new Map(),
   };
 
   function el(id) {
     return document.getElementById(id);
   }
 
+  function isReducedMotion() {
+    return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
+  function openModal(id, focusTarget) {
+    const backdrop = el(id);
+    if (!backdrop) return;
+    const prevTimer = state.modalTimers.get(id);
+    if (prevTimer) {
+      clearTimeout(prevTimer);
+      state.modalTimers.delete(id);
+    }
+    if (document.activeElement && document.activeElement !== document.body && !backdrop.contains(document.activeElement)) {
+      state.modalTriggers.set(id, document.activeElement);
+    }
+    backdrop.classList.remove('hidden', 'is-closing');
+    // 强制重排确保从初始帧平滑过渡
+    void backdrop.offsetWidth;
+    backdrop.classList.add('is-open');
+    requestAnimationFrame(() => {
+      const target = focusTarget || backdrop.querySelector('textarea, input:not([type="hidden"]), button.modal-close');
+      if (target && typeof target.focus === 'function') target.focus();
+    });
+  }
+
+  function closeModal(id) {
+    const backdrop = el(id);
+    if (!backdrop || backdrop.classList.contains('hidden')) return;
+    const prevTimer = state.modalTimers.get(id);
+    if (prevTimer) {
+      clearTimeout(prevTimer);
+      state.modalTimers.delete(id);
+    }
+    const finish = () => {
+      backdrop.classList.remove('is-open', 'is-closing');
+      backdrop.classList.add('hidden');
+      state.modalTimers.delete(id);
+      const trigger = state.modalTriggers.get(id);
+      state.modalTriggers.delete(id);
+      if (trigger && trigger.isConnected && typeof trigger.focus === 'function') {
+        trigger.focus();
+      }
+    };
+    if (isReducedMotion()) {
+      finish();
+      return;
+    }
+    backdrop.classList.remove('is-open');
+    backdrop.classList.add('is-closing');
+    state.modalTimers.set(id, setTimeout(finish, 250));
+  }
+
   function showToast(msg, duration = 2600) {
     const t = el('toast');
-    t.textContent = msg;
-    t.classList.remove('hidden');
+    if (!t) return;
     if (state.toastTimer) clearTimeout(state.toastTimer);
+    if (state.toastHideTimer) clearTimeout(state.toastHideTimer);
+    t.textContent = msg;
+    t.classList.remove('hidden', 'is-closing');
+    void t.offsetWidth;
+    t.classList.add('is-open');
     state.toastTimer = setTimeout(() => {
-      t.classList.add('hidden');
+      if (isReducedMotion()) {
+        t.classList.remove('is-open', 'is-closing');
+        t.classList.add('hidden');
+        return;
+      }
+      t.classList.remove('is-open');
+      t.classList.add('is-closing');
+      state.toastHideTimer = setTimeout(() => {
+        t.classList.remove('is-closing');
+        t.classList.add('hidden');
+      }, 250);
     }, duration);
   }
 
@@ -1187,7 +1256,7 @@
         state.cidolOwned = decCid.set;
         saveCidolState();
 
-        el('importModal').classList.add('hidden');
+        closeModal('importModal');
         renderAll();
         showToast(`短码导入成功：S卡 ${decSup.items.length} 张、P卡 ${decCid.items.length} 项`);
         return;
@@ -1203,7 +1272,7 @@
         state.supportOwned = detected.decoded.map;
         saveSupportState();
         state.activeTab = 'support';
-        el('importModal').classList.add('hidden');
+        closeModal('importModal');
         renderAll();
         showToast(`支援卡导入成功：共 ${detected.decoded.items.length} 张`);
         return;
@@ -1219,7 +1288,7 @@
         state.cidolOwned = detected.decoded.set;
         saveCidolState();
         state.activeTab = 'cidol';
-        el('importModal').classList.add('hidden');
+        closeModal('importModal');
         renderAll();
         showToast(`角色皮肤导入成功：共 ${detected.decoded.items.length} 项`);
         return;
@@ -1480,7 +1549,7 @@
     state.supportOwned = nextOwned;
     saveSupportState();
     state.activeTab = 'support';
-    el('screenshotModal').classList.add('hidden');
+    closeModal('screenshotModal');
     renderAll();
     showToast(`已从截图导入 ${selected.length} 张支援卡！点击“生成并复制 9 位短码”即可发给 QQ 机器人绑定`, 3400);
   }
@@ -1548,7 +1617,7 @@
       el('generatedPreviewImg').src = dataUrl;
       el('btnDownloadImage').href = dataUrl;
       el('btnDownloadImage').download = `gkms_box_${mode}_${Date.now()}.jpg`;
-      el('imageModal').classList.remove('hidden');
+      openModal('imageModal');
     } catch (err) {
       alert(err && err.message ? err.message : String(err));
     } finally {
@@ -1594,8 +1663,7 @@
     el('btnOpenImport').addEventListener('click', () => {
       el('importError').classList.add('hidden');
       el('importTextarea').value = '';
-      el('importModal').classList.remove('hidden');
-      el('importTextarea').focus();
+      openModal('importModal', el('importTextarea'));
     });
     el('btnConfirmImport').addEventListener('click', handleImport);
 
@@ -1617,7 +1685,7 @@
 
     el('btnOpenScreenshotImport').addEventListener('click', () => {
       resetScreenshotModalState();
-      el('screenshotModal').classList.remove('hidden');
+      openModal('screenshotModal');
     });
     el('btnPickShots').addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1671,13 +1739,21 @@
 
     document.querySelectorAll('[data-close-modal]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        el(btn.getAttribute('data-close-modal')).classList.add('hidden');
+        closeModal(btn.getAttribute('data-close-modal'));
       });
     });
     document.querySelectorAll('.modal-backdrop').forEach((backdrop) => {
       backdrop.addEventListener('click', (e) => {
-        if (e.target === backdrop) backdrop.classList.add('hidden');
+        if (e.target === backdrop) closeModal(backdrop.id);
       });
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      const openBackdrops = Array.from(document.querySelectorAll('.modal-backdrop.is-open'));
+      if (openBackdrops.length) {
+        e.preventDefault();
+        closeModal(openBackdrops[openBackdrops.length - 1].id);
+      }
     });
   }
 

@@ -14,7 +14,7 @@ import {
   formatStageTitle,
   iconImg,
   pctFmt,
-} from './arena-i18n.js?v=20261201-v4';
+} from './arena-i18n.js?v=20261201-v5';
 
 const TRUE_END_SCENARIOS = [
   ['hajime', '初'],
@@ -67,6 +67,105 @@ export function createModals(Core, previewStages) {
   const pIdolById = new Map(allPIdols.map((p) => [p.id, p]));
   const idolById = new Map(allIdols.map((i) => [i.id, i]));
 
+  const EXIT_MS = 240;
+  const prefersReducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+  // ---------------- 统一原生 <dialog> 进退场与焦点归还 ----------------
+  const dialogStates = new WeakMap();
+  const wiredDialogs = new WeakSet();
+
+  function getDialogState(dialog) {
+    let st = dialogStates.get(dialog);
+    if (!st) {
+      st = { trigger: null, timer: null, backdropDown: false };
+      dialogStates.set(dialog, st);
+    }
+    return st;
+  }
+
+  function restoreDialogFocus(st) {
+    const trigger = st?.trigger;
+    st.trigger = null;
+    if (trigger && trigger.isConnected && typeof trigger.focus === 'function') {
+      try {
+        trigger.focus({ preventScroll: true });
+      } catch {
+        trigger.focus();
+      }
+    }
+  }
+
+  function wireDialog(dialog) {
+    if (!dialog || wiredDialogs.has(dialog)) return;
+    wiredDialogs.add(dialog);
+    dialog.addEventListener('cancel', (e) => {
+      e.preventDefault();
+      closeDialog(dialog);
+    });
+    dialog.addEventListener('pointerdown', (e) => {
+      const st = getDialogState(dialog);
+      if (e.target !== dialog) {
+        st.backdropDown = false;
+        return;
+      }
+      const rect = dialog.getBoundingClientRect();
+      st.backdropDown =
+        e.clientX < rect.left ||
+        e.clientX > rect.right ||
+        e.clientY < rect.top ||
+        e.clientY > rect.bottom;
+    });
+    dialog.addEventListener('click', (e) => {
+      const st = getDialogState(dialog);
+      if (!st.backdropDown) return;
+      st.backdropDown = false;
+      if (e.target !== dialog) return;
+      const rect = dialog.getBoundingClientRect();
+      const outside =
+        e.clientX < rect.left ||
+        e.clientX > rect.right ||
+        e.clientY < rect.top ||
+        e.clientY > rect.bottom;
+      if (outside) closeDialog(dialog);
+    });
+  }
+
+  function openDialog(dialog, focusEl) {
+    if (!dialog) return;
+    wireDialog(dialog);
+    const st = getDialogState(dialog);
+    if (st.timer) {
+      clearTimeout(st.timer);
+      st.timer = null;
+    }
+    delete dialog.dataset.closing;
+    if (!dialog.open) {
+      st.trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      dialog.showModal();
+    }
+    if (focusEl && typeof focusEl.focus === 'function') {
+      focusEl.focus();
+    }
+  }
+
+  function closeDialog(dialog) {
+    if (!dialog || !dialog.open) return;
+    const st = getDialogState(dialog);
+    if (dialog.dataset.closing === 'true') return;
+    const finish = () => {
+      st.timer = null;
+      delete dialog.dataset.closing;
+      if (dialog.open) dialog.close();
+      restoreDialogFocus(st);
+    };
+    if (prefersReducedMotion()) {
+      finish();
+      return;
+    }
+    dialog.dataset.closing = 'true';
+    st.timer = setTimeout(finish, EXIT_MS);
+  }
+
   // ---------------- 1. 舞台下拉条与自定义舞台 ----------------
   const stageDropdown = document.getElementById('stageDropdown');
   const stageMenu = document.getElementById('stageDropdownMenu');
@@ -75,19 +174,37 @@ export function createModals(Core, previewStages) {
   let stagePickCb = null;
   let stageCurrent = null;
   let stageLoadout = null;
+  let stageCloseTimer = null;
 
-  function closeStageDropdown() {
-    if (!stageMenu) return;
-    stageMenu.hidden = true;
+  function closeStageDropdown(restoreFocus = false) {
+    if (!stageMenu || stageMenu.hidden || stageMenu.classList.contains('is-closing')) return;
     stageBtn?.setAttribute('aria-expanded', 'false');
+    const finish = () => {
+      stageCloseTimer = null;
+      stageMenu.hidden = true;
+      stageMenu.classList.remove('is-open', 'is-closing');
+      if (restoreFocus && stageBtn?.isConnected) {
+        stageBtn.focus({ preventScroll: true });
+      }
+    };
+    if (prefersReducedMotion()) {
+      finish();
+      return;
+    }
+    stageMenu.classList.remove('is-open');
+    stageMenu.classList.add('is-closing');
+    stageCloseTimer = setTimeout(finish, EXIT_MS);
   }
 
   document.addEventListener('click', (e) => {
     if (!stageMenu || stageMenu.hidden) return;
-    if (stageDropdown && !stageDropdown.contains(e.target)) closeStageDropdown();
+    if (stageDropdown && !stageDropdown.contains(e.target)) closeStageDropdown(false);
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && stageMenu && !stageMenu.hidden) closeStageDropdown();
+    if (e.key === 'Escape' && stageMenu && !stageMenu.hidden) {
+      e.preventDefault();
+      closeStageDropdown(true);
+    }
   });
 
   function groupedStages() {
@@ -342,19 +459,35 @@ export function createModals(Core, previewStages) {
   }
 
   function openStageModal(currentStage, loadout, onPick) {
-    if (stageMenu && !stageMenu.hidden) {
-      closeStageDropdown();
+    if (stageMenu && !stageMenu.hidden && !stageMenu.classList.contains('is-closing')) {
+      closeStageDropdown(false);
       return;
+    }
+    if (stageCloseTimer) {
+      clearTimeout(stageCloseTimer);
+      stageCloseTimer = null;
     }
     stageCurrent = currentStage;
     stageLoadout = loadout;
     stagePickCb = onPick;
     stageTab = currentStage?.id === 'custom' ? 'custom' : (currentStage?.type || 'contest');
     renderStageDialog();
+    stageMenu.classList.remove('is-closing', 'is-open');
     stageMenu.hidden = false;
+    void stageMenu.offsetWidth;
+    stageMenu.classList.add('is-open');
     stageBtn?.setAttribute('aria-expanded', 'true');
-    const selectedEl = stageMenu.querySelector('.stage-opt.selected');
-    if (selectedEl) selectedEl.scrollIntoView({ block: 'nearest' });
+    const bodyHost = document.getElementById('stageModalBody');
+    const selectedEl = bodyHost?.querySelector('.stage-opt.selected');
+    if (bodyHost && selectedEl) {
+      const top = selectedEl.offsetTop;
+      const bottom = top + selectedEl.offsetHeight;
+      if (bottom > bodyHost.clientHeight) {
+        bodyHost.scrollTop = Math.max(0, top - 8);
+      } else {
+        bodyHost.scrollTop = 0;
+      }
+    }
   }
 
   // ---------------- 2. 选卡 / 选道具 / 选饮料 + 自定义强化（加豆）合一弹窗 ----------------
@@ -386,8 +519,7 @@ export function createModals(Core, previewStages) {
     renderPickerCustomizer();
     renderPickerFilters();
     renderPickerChoices();
-    pickerDialog.showModal();
-    searchInput.focus();
+    openDialog(pickerDialog, searchInput);
   }
 
   function renderPickerCustomizer() {
@@ -595,7 +727,7 @@ export function createModals(Core, previewStages) {
     clearBtn.type = 'button';
     clearBtn.onclick = () => {
       pickerState.onPick(0);
-      pickerDialog.close();
+      closeDialog(pickerDialog);
     };
     frag.append(clearBtn);
 
@@ -619,7 +751,7 @@ export function createModals(Core, previewStages) {
       }
       btn.onclick = () => {
         pickerState.onPick(item.id);
-        pickerDialog.close();
+        closeDialog(pickerDialog);
       };
       frag.append(btn);
     }
@@ -644,7 +776,7 @@ export function createModals(Core, previewStages) {
     }));
     staminaCtx = { memories: valid, activeTab: 0, onApply };
     renderStaminaModal();
-    staminaDialog.showModal();
+    openDialog(staminaDialog);
   }
 
   function renderStaminaModal() {
@@ -752,7 +884,7 @@ export function createModals(Core, previewStages) {
       applyBtn.type = 'button';
       applyBtn.onclick = () => {
         onApply(total);
-        staminaDialog.close();
+        closeDialog(staminaDialog);
       };
       footer.append(applyBtn);
       body.append(footer);
@@ -790,13 +922,13 @@ export function createModals(Core, previewStages) {
       confirmBtn.type = 'button';
       confirmBtn.disabled = !decision.optional && chosen.size !== decision.num;
       confirmBtn.onclick = () => {
-        manualDialog.close();
+        closeDialog(manualDialog);
         onResolve([...chosen]);
       };
       body.append(grid, confirmBtn);
     };
     render();
-    manualDialog.showModal();
+    openDialog(manualDialog);
   }
 
   function openSetHandModal(state, idolId, onApply) {
@@ -834,13 +966,13 @@ export function createModals(Core, previewStages) {
       ok.type = 'button';
       ok.disabled = chosen.size === 0;
       ok.onclick = () => {
-        manualDialog.close();
+        closeDialog(manualDialog);
         onApply([...chosen]);
       };
       body.append(ok);
     };
     render();
-    manualDialog.showModal();
+    openDialog(manualDialog);
   }
 
   function openSetValuesModal(state, plan, maxStamina, onApply) {
@@ -878,19 +1010,25 @@ export function createModals(Core, previewStages) {
       for (const [field, ctrl] of Object.entries(inputs)) {
         out[field] = field === 'stance' ? ctrl.value : Number(ctrl.value);
       }
-      manualDialog.close();
+      closeDialog(manualDialog);
       onApply(out);
     };
     body.append(form);
-    manualDialog.showModal();
+    openDialog(manualDialog);
   }
 
-  // 绑定基础关闭按钮
-  document.getElementById('closePicker').onclick = () => pickerDialog.close();
-  document.getElementById('closeStamina').onclick = () => staminaDialog.close();
-  document.getElementById('closeManualModal').onclick = () => manualDialog.close();
+  // 绑定全部原生 <dialog> 的统一直连关闭、遮罩点击与 Esc 退场
+  const imageDialog = document.getElementById('imageDialog');
+  [pickerDialog, staminaDialog, manualDialog, imageDialog].forEach(wireDialog);
+  document.getElementById('closePicker').onclick = () => closeDialog(pickerDialog);
+  document.getElementById('closeStamina').onclick = () => closeDialog(staminaDialog);
+  document.getElementById('closeManualModal').onclick = () => closeDialog(manualDialog);
+  const closeImageBtn = document.getElementById('closeImage');
+  if (closeImageBtn) closeImageBtn.onclick = () => closeDialog(imageDialog);
 
   return {
+    openDialog,
+    closeDialog,
     openStageModal,
     openEntityPicker,
     openStaminaModal,

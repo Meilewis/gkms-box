@@ -1,5 +1,5 @@
 import * as Core from './core.bundle.js?v=20261130-v3';
-import { previewStages, stageEnvironments } from './stage-environments.js?v=20261201-v4';
+import { previewStages, stageEnvironments } from './stage-environments.js?v=20261201-v5';
 import {
   ASSET_VER,
   INDICATION_ZH,
@@ -15,9 +15,9 @@ import {
   iconImg,
   normalizeCustObject,
   pctFmt,
-} from './arena-i18n.js?v=20261201-v4';
-import { createModals } from './arena-modals.js?v=20261201-v4';
-import { createResultsView } from './arena-results.js?v=20261201-v4';
+} from './arena-i18n.js?v=20261201-v5';
+import { createModals } from './arena-modals.js?v=20261201-v5';
+import { createResultsView } from './arena-results.js?v=20261201-v5';
 
 const $ = (id) => document.getElementById(id);
 const {
@@ -69,8 +69,54 @@ let customizationGroups = [
   [{}, {}, {}, {}, {}, {}],
   [{}, {}, {}, {}, {}, {}],
 ];
+let nextGroupKey = 1;
+let groupKeys = [nextGroupKey++, nextGroupKey++];
 let linkLoadouts = null;
 let linkIndex = 0;
+
+function ensureGroupKeys() {
+  while (groupKeys.length < skillCardIdGroups.length) groupKeys.push(nextGroupKey++);
+  if (groupKeys.length > skillCardIdGroups.length) groupKeys.length = skillCardIdGroups.length;
+}
+
+function withGroupFlip(mutate) {
+  const host = $('skillGroupsHost');
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const before = new Map();
+  if (host && !reduced) {
+    host.querySelectorAll('.skill-group-block').forEach((node) => {
+      before.set(node.dataset.groupKey, node.getBoundingClientRect().top);
+    });
+  }
+  mutate();
+  ensureGroupKeys();
+  renderAll();
+  if (!host || reduced || typeof Element.prototype.animate !== 'function') return;
+  host.querySelectorAll('.skill-group-block').forEach((node) => {
+    const key = node.dataset.groupKey;
+    const prevTop = before.get(key);
+    if (prevTop == null) {
+      node.animate(
+        [
+          { opacity: 0, transform: 'translateY(-10px)' },
+          { opacity: 1, transform: 'translateY(0)' },
+        ],
+        { duration: 280, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' }
+      );
+      return;
+    }
+    const dy = prevTop - node.getBoundingClientRect().top;
+    if (Math.abs(dy) > 1) {
+      node.animate(
+        [
+          { transform: `translateY(${dy}px)` },
+          { transform: 'translateY(0)' },
+        ],
+        { duration: 300, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+      );
+    }
+  });
+}
 
 let simStrategy = 'auto'; // 'auto' | 'manual'
 let activeWorker = null;
@@ -444,10 +490,13 @@ function renderDeck(stage, config) {
   });
   pHost.append(pLabelRow, pGrid);
 
-  // 2. 技能卡多行组（支持 6 格、拖拽换位、冲突/撞卡角标、加豆徽章、容量明细、增删移动行）
+  // 2. 技能卡多行组（支持 6 格、拖拽换位、冲突/撞卡角标、加豆徽章、容量明细、增删移动行 FLIP）
+  ensureGroupKeys();
   const sHost = $('skillGroupsHost');
   sHost.replaceChildren();
   skillCardIdGroups.forEach((group, gIdx) => {
+    const groupWrap = el('div', '', 'skill-group-block');
+    groupWrap.dataset.groupKey = String(groupKeys[gIdx]);
     const rowTitle = gIdx === 0 ? '主回忆 · 技能卡（6 格）' : gIdx === 1 ? '副回忆 · 技能卡（6 格）' : `附加回忆 ${gIdx + 1}（6 格）`;
     const cost = calculateSkillCardCost(group);
 
@@ -479,38 +528,38 @@ function renderDeck(stage, config) {
     const addBtn = el('button', '+ 加行', 'secondary mini-btn');
     addBtn.type = 'button';
     addBtn.disabled = skillCardIdGroups.length >= 4;
-    addBtn.onclick = () => {
+    addBtn.onclick = () => withGroupFlip(() => {
       skillCardIdGroups.splice(gIdx + 1, 0, [0, 0, 0, 0, 0, 0]);
       customizationGroups.splice(gIdx + 1, 0, [{}, {}, {}, {}, {}, {}]);
-      renderAll();
-    };
+      groupKeys.splice(gIdx + 1, 0, nextGroupKey++);
+    });
     const upBtn = el('button', '↑', 'secondary mini-btn');
     upBtn.type = 'button';
     upBtn.disabled = gIdx === 0;
     upBtn.title = '上移此行';
-    upBtn.onclick = () => {
+    upBtn.onclick = () => withGroupFlip(() => {
       [skillCardIdGroups[gIdx - 1], skillCardIdGroups[gIdx]] = [skillCardIdGroups[gIdx], skillCardIdGroups[gIdx - 1]];
       [customizationGroups[gIdx - 1], customizationGroups[gIdx]] = [customizationGroups[gIdx], customizationGroups[gIdx - 1]];
-      renderAll();
-    };
+      [groupKeys[gIdx - 1], groupKeys[gIdx]] = [groupKeys[gIdx], groupKeys[gIdx - 1]];
+    });
     const downBtn = el('button', '↓', 'secondary mini-btn');
     downBtn.type = 'button';
     downBtn.disabled = gIdx >= skillCardIdGroups.length - 1;
     downBtn.title = '下移此行';
-    downBtn.onclick = () => {
+    downBtn.onclick = () => withGroupFlip(() => {
       [skillCardIdGroups[gIdx + 1], skillCardIdGroups[gIdx]] = [skillCardIdGroups[gIdx], skillCardIdGroups[gIdx + 1]];
       [customizationGroups[gIdx + 1], customizationGroups[gIdx]] = [customizationGroups[gIdx], customizationGroups[gIdx + 1]];
-      renderAll();
-    };
+      [groupKeys[gIdx + 1], groupKeys[gIdx]] = [groupKeys[gIdx], groupKeys[gIdx + 1]];
+    });
     const delBtn = el('button', '×', 'danger-btn mini-btn');
     delBtn.type = 'button';
     delBtn.disabled = skillCardIdGroups.length <= 1;
     delBtn.title = '删除此行';
-    delBtn.onclick = () => {
+    delBtn.onclick = () => withGroupFlip(() => {
       skillCardIdGroups.splice(gIdx, 1);
       customizationGroups.splice(gIdx, 1);
-      renderAll();
-    };
+      groupKeys.splice(gIdx, 1);
+    });
     toolbar.append(costBtn, addBtn, upBtn, downBtn, delBtn);
     headRow.append(toolbar);
 
@@ -585,7 +634,8 @@ function renderDeck(stage, config) {
       grid.append(cell);
     });
 
-    sHost.append(headRow, grid, breakdownBox);
+    groupWrap.append(headRow, grid, breakdownBox);
+    sHost.append(groupWrap);
   });
 
   // 3. 辅助折叠面板：容量范围表 & 自动带入的基本卡组
@@ -987,7 +1037,7 @@ $('image').onclick = async () => {
   $('image').disabled = true;
   try {
     await resultsView.drawSnapshotCanvas(latestSim.snapshot, latestSim.idolId);
-    $('imageDialog').showModal();
+    modals.openDialog($('imageDialog'));
   } finally {
     $('image').disabled = false;
   }
