@@ -106,6 +106,19 @@ console.log('CROSS_CHECK_OK');
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
+    def test_corrupt_manifest_preserves_backup_dir(self) -> None:
+        tmp_dir = Path(tempfile.mkdtemp(prefix="gkms_corrupt_bak_"))
+        try:
+            bak_dir = tmp_dir / exp.BACKUP_DIR_NAME
+            bak_dir.mkdir(parents=True, exist_ok=True)
+            (bak_dir / exp.MANIFEST_NAME).write_text("{broken json", encoding="utf-8")
+            (bak_dir / "xinput9_1_0.dll").write_bytes(b"ORIG_DLL")
+            busy = exp.restore_session_files(tmp_dir)
+            self.assertTrue(busy)
+            self.assertTrue((bak_dir / "xinput9_1_0.dll").is_file(), "损坏 manifest 不得删除原备份目录")
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

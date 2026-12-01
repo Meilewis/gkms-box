@@ -149,12 +149,12 @@ BASE_HIF_ACTIONS = {
     "B38": 3,   # 变卡
     "B39": 16,  # 相谈饮料（默认16，可选）
     "B40": 30,  # 饮料（基础获取，仅叠加小饮料）
-    "B41": 4,   # 指导（联动特别指导）
+    "B41": 0,   # 指导（联动特别指导）
     "B42": 10,  # 抓集中卡
     "B43": 12,  # 抓元气卡
     "B44": 10,  # 抓彩卡(SSR卡，默认按10张)
     "B45": 12,  # 抓干劲卡
-    "B46": 1,   # 进特别指导
+    "B46": 0,   # 进特别指导
     "B47": 6,   # 道具获得
     "B48": 2,   # 试验结束
     "B49": 4,   # 20sp（默认吃满4次）
@@ -635,6 +635,8 @@ def pick_best_color_at_blue(
         rem_need = need - len(must_list)
         must_sp = sum(1 for e in must_list if e[3])
         need_more_sp = max(0, min_sp - must_sp)
+        if need_more_sp > rem_need:
+            continue
 
         opt_sp = sorted([e for e in entries if not e[4] and e[3]], key=lambda z: z[0], reverse=True)
         opt_non = sorted([e for e in entries if not e[4] and not e[3]], key=lambda z: z[0], reverse=True)

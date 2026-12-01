@@ -12,7 +12,7 @@
   const SHORT_CODE_RE = /^g\d{8}$/i;
   const BASE64_CHARS_RE = /^[A-Za-z0-9+/]+={0,2}$/;
   const SUPPORT_ITEM_RE = /^([23])-(\d{1,4})-(\d{1,2})$/;
-  const CIDOL_ITEM_RE = /^([a-z0-9]+)-([123])-(\d{1,3})(?:-([0-7])-([0-4]))?$/;
+  const CIDOL_ITEM_RE = /^([a-z0-9]{1,16})-([123])-(\d{1,3})(?:-([0-7])-([0-4]))?$/i;
 
   function hasOwn(obj, key) {
     return obj != null && Object.prototype.hasOwnProperty.call(obj, key);
@@ -45,16 +45,19 @@
 
   function encodeSupportBox(entries) {
     if (!Array.isArray(entries) || entries.length === 0) return '';
-    const valid = [];
+    const byKey = new Map();
     for (const item of entries) {
       if (!item) continue;
       const rarity = String(item.rarity || '');
-      const numInt = parseInt(String(item.number ?? item.id ?? ''), 10);
+      const rawNum = String(item.number ?? item.id ?? '').trim();
+      if (!/^\d{1,4}$/.test(rawNum)) continue;
+      const numInt = Number(rawNum);
       const lvInt = Number(item.breakLevel);
       if ((rarity !== '2' && rarity !== '3') || !Number.isInteger(numInt) || numInt < 0) continue;
       if (!Number.isInteger(lvInt) || lvInt < 0 || lvInt > 4) continue;
-      valid.push({ rarity, numInt, lvInt });
+      byKey.set(`${rarity}-${numInt}`, { rarity, numInt, lvInt });
     }
+    const valid = Array.from(byKey.values());
     if (valid.length === 0) return '';
     valid.sort((a, b) => Number(b.rarity) - Number(a.rarity) || b.numInt - a.numInt);
     const raw = valid.map((v) => `${v.rarity}-${v.numInt}-${v.lvInt}`).join(',');
@@ -99,7 +102,7 @@
     for (const token of tokens) {
       const m = SUPPORT_ITEM_RE.exec(token);
       if (!m) {
-        return { ok: false, error: `支援卡条目格式无效: ${token}` };
+        return { ok: false, error: '支援卡条目格式无效' };
       }
       parsed.push({
         token,
@@ -123,12 +126,12 @@
       if (isLevelMode) {
         const maxLv = p.rarity === '3' ? 60 : 50;
         if (p.rawVal < 0 || p.rawVal > maxLv) {
-          return { ok: false, error: `支援卡等级超出范围: ${p.token}` };
+          return { ok: false, error: '支援卡等级超出范围' };
         }
         breakLevel = levelToBreakLevel(p.rarity, p.rawVal);
       } else {
         if (p.rawVal < 0 || p.rawVal > 4) {
-          return { ok: false, error: `支援卡条目格式无效: ${p.token}` };
+          return { ok: false, error: '支援卡条目格式无效' };
         }
         breakLevel = p.rawVal;
       }
@@ -216,7 +219,7 @@
     for (const token of tokens) {
       const m = CIDOL_ITEM_RE.exec(token);
       if (!m) {
-        return { ok: false, error: `P卡条目格式无效: ${token}` };
+        return { ok: false, error: 'P卡条目格式无效' };
       }
       const character = m[1].toLowerCase();
       const rarity = m[2];
@@ -305,7 +308,7 @@
 
     for (const card of supportCatalog) {
       const lv = hasOwn(supportMap, card.key) ? supportMap[card.key] : -1;
-      const owned = lv >= 0 && lv <= 4;
+      const owned = Number.isInteger(lv) && lv >= 0 && lv <= 4;
       const isMax = lv === 4;
 
       if (card.rarity === '3') {

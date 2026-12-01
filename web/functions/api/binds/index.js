@@ -1,50 +1,54 @@
 /**
  * Cloudflare Pages Functions: POST /api/binds
- * 将前端生成的 S卡/P卡 Base64 编码保存至 Cloudflare KV，并返回 9 位短码 (g########)。
+ * 将前端或本地导出器生成的 S卡/P卡 Base64 编码保存至 Cloudflare KV，并返回 9 位短码 (g########)。
  */
 
 const SHORT_CODE_DIGITS = 8;
+const SHORT_CODE_SPACE = 10 ** SHORT_CODE_DIGITS;
+const UINT32_LIMIT = Math.floor(0x100000000 / SHORT_CODE_SPACE) * SHORT_CODE_SPACE;
 const MAX_PAYLOAD_BYTES = 65536;
 const MAX_ALLOC_ATTEMPTS = 12;
 const BIND_TTL_SECONDS = 180 * 24 * 3600; // 180 天
 const POST_RATE_LIMIT = 5; // 每 IP 每分钟 5 次
 const RATE_WINDOW_SECONDS = 60;
-const MAX_ERROR_ITEM_CHARS = 40;
+const MAX_SUPPORT_ITEMS = 1000;
+const MAX_CIDOL_ITEMS = 2000;
 
 const BASE64_CHARS_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 const SUPPORT_ITEM_RE = /^([23])-(\d{1,4})-([0-4])$/;
-const CIDOL_ITEM_RE = /^([a-z0-9]+)-([123])-(\d{1,3})$/;
+const CIDOL_ITEM_RE = /^([a-z0-9]{2,16})-([123])-(\d{1,3})$/i;
 
 function jsonResponse(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
       ...extraHeaders,
     },
   });
 }
 
-function truncateText(str, maxChars) {
-  const chars = Array.from(String(str ?? ''));
-  if (chars.length <= maxChars) return chars.join('');
-  return `${chars.slice(0, maxChars).join('')}…`;
+function isOriginAllowed(request) {
+  if (!request || !request.headers || typeof request.headers.get !== 'function') return true;
+  const origin = request.headers.get('origin');
+  if (!origin) return true; // 允许无 Origin 的桌面导出器与机器人客户端
+  try {
+    return origin === new URL(request.url).origin;
+  } catch {
+    return false;
+  }
 }
 
 function getClientIp(request) {
   if (!request || !request.headers || typeof request.headers.get !== 'function') {
     return 'unknown';
   }
+  // 仅信任 Cloudflare 边缘注入的 cf-connecting-ip，禁止回退到可伪造的 x-forwarded-for
   const cfIp = request.headers.get('cf-connecting-ip');
   if (cfIp && cfIp.trim()) return cfIp.trim();
-  const xff = request.headers.get('x-forwarded-for');
-  if (xff) {
-    const first = xff.split(',')[0].trim();
-    if (first) return first;
-  }
   return 'unknown';
 }
 
@@ -54,6 +58,7 @@ async function checkRateLimit(request, scope, limit) {
   }
   try {
     const ip = getClientIp(request);
+    if (ip === 'unknown') return { allowed: true };
     const nowSec = Math.floor(Date.now() / 1000);
     const bucket = Math.floor(nowSec / RATE_WINDOW_SECONDS);
     const retryAfter = Math.max(1, RATE_WINDOW_SECONDS - (nowSec % RATE_WINDOW_SECONDS));
@@ -85,9 +90,56 @@ async function checkRateLimit(request, scope, limit) {
   }
 }
 
-function validateAndCount(b64, itemRe) {
+async function readBoundedText(request, maxBytes) {
+  const lenHeader = request && request.headers && typeof request.headers.get === 'function'
+    ? request.headers.get('content-length')
+    : null;
+  if (lenHeader !== null && lenHeader !== '') {
+    const declaredLen = Number(lenHeader);
+    if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+      const err = new Error('PAYLOAD_TOO_LARGE');
+      err.status = 413;
+      throw err;
+    }
+  }
+  if (request && request.body && typeof request.body.getReader === 'function') {
+    const reader = request.body.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    let size = 0;
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > maxBytes) {
+          await reader.cancel().catch(() => {});
+          const err = new Error('PAYLOAD_TOO_LARGE');
+          err.status = 413;
+          throw err;
+        }
+        text += decoder.decode(value, { stream: true });
+      }
+      return text + decoder.decode();
+    } catch (err) {
+      await reader.cancel().catch(() => {});
+      throw err;
+    } finally {
+      reader.releaseLock();
+    }
+  }
+  const text = await request.text();
+  if (new TextEncoder().encode(text).length > maxBytes) {
+    const err = new Error('PAYLOAD_TOO_LARGE');
+    err.status = 413;
+    throw err;
+  }
+  return text;
+}
+
+function validateAndCanonicalizeSupport(b64) {
   if (b64 !== undefined && b64 !== null && typeof b64 !== 'string') {
-    return { ok: false, error: '字段必须为字符串' };
+    return { ok: false, error: '支援卡字段必须为字符串' };
   }
   const clean = String(b64 || '').trim();
   if (!clean) return { ok: true, count: 0, clean: '' };
@@ -97,22 +149,84 @@ function validateAndCount(b64, itemRe) {
   let raw = '';
   try {
     raw = atob(clean);
+    if (btoa(raw).replace(/=+$/, '') !== clean.replace(/=+$/, '')) {
+      return { ok: false, error: '无效的 Base64 编码' };
+    }
   } catch {
     return { ok: false, error: 'Base64 解码失败' };
   }
-  const items = raw
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (items.length === 0) {
-    return { ok: false, error: '载荷条目为空' };
+  const parts = raw.split(',');
+  if (parts.length === 0 || parts.length > MAX_SUPPORT_ITEMS) {
+    return { ok: false, error: '支援卡条目数量无效' };
   }
-  for (const item of items) {
-    if (!itemRe.test(item)) {
-      return { ok: false, error: `非法的卡片条目: ${truncateText(item, MAX_ERROR_ITEM_CHARS)}` };
+  const byKey = new Map();
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (!trimmed) {
+      return { ok: false, error: '支援卡条目格式无效' };
     }
+    const m = SUPPORT_ITEM_RE.exec(trimmed);
+    if (!m) {
+      return { ok: false, error: '包含非法的支援卡条目' };
+    }
+    const rarity = m[1];
+    const numInt = Number(m[2]);
+    const lvInt = Number(m[3]);
+    byKey.set(`${rarity}-${numInt}`, { rarity, numInt, lvInt });
   }
-  return { ok: true, count: items.length, clean };
+  const canonical = Array.from(byKey.values());
+  canonical.sort((a, b) => Number(b.rarity) - Number(a.rarity) || b.numInt - a.numInt);
+  const canonicalRaw = canonical.map((v) => `${v.rarity}-${v.numInt}-${v.lvInt}`).join(',');
+  return { ok: true, count: canonical.length, clean: btoa(canonicalRaw) };
+}
+
+function validateAndCanonicalizeCidol(b64) {
+  if (b64 !== undefined && b64 !== null && typeof b64 !== 'string') {
+    return { ok: false, error: 'P卡字段必须为字符串' };
+  }
+  const clean = String(b64 || '').trim();
+  if (!clean) return { ok: true, count: 0, clean: '' };
+  if (!BASE64_CHARS_RE.test(clean) || clean.length % 4 !== 0) {
+    return { ok: false, error: '无效的 Base64 字符串' };
+  }
+  let raw = '';
+  try {
+    raw = atob(clean);
+    if (btoa(raw).replace(/=+$/, '') !== clean.replace(/=+$/, '')) {
+      return { ok: false, error: '无效的 Base64 编码' };
+    }
+  } catch {
+    return { ok: false, error: 'Base64 解码失败' };
+  }
+  const parts = raw.split(',');
+  if (parts.length === 0 || parts.length > MAX_CIDOL_ITEMS) {
+    return { ok: false, error: 'P卡条目数量无效' };
+  }
+  const byKey = new Map();
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (!trimmed) {
+      return { ok: false, error: 'P卡条目格式无效' };
+    }
+    const m = CIDOL_ITEM_RE.exec(trimmed);
+    if (!m) {
+      return { ok: false, error: '包含非法的 P 卡条目' };
+    }
+    const character = m[1].toLowerCase();
+    const rarity = m[2];
+    const number = m[3].padStart(3, '0');
+    const key = `${character}-${rarity}-${number}`;
+    byKey.set(key, { key, character, rarity, number });
+  }
+  const canonical = Array.from(byKey.values());
+  canonical.sort(
+    (a, b) =>
+      a.character.localeCompare(b.character) ||
+      Number(b.rarity) - Number(a.rarity) ||
+      b.number.localeCompare(a.number)
+  );
+  const canonicalRaw = canonical.map((v) => v.key).join(',');
+  return { ok: true, count: canonical.length, clean: btoa(canonicalRaw) };
 }
 
 async function computePayloadHashKey(boxClean, cidolClean) {
@@ -128,19 +242,28 @@ async function computePayloadHashKey(boxClean, cidolClean) {
 
 function allocShortCode() {
   const arr = new Uint32Array(1);
-  crypto.getRandomValues(arr);
-  const num = arr[0] % 10 ** SHORT_CODE_DIGITS;
+  let val = UINT32_LIMIT;
+  while (val >= UINT32_LIMIT) {
+    crypto.getRandomValues(arr);
+    val = arr[0];
+  }
+  const num = val % SHORT_CODE_SPACE;
   return 'g' + String(num).padStart(SHORT_CODE_DIGITS, '0');
 }
 
-export async function onRequestOptions() {
+export async function onRequestOptions(context) {
+  const request = context && context.request;
+  if (!isOriginAllowed(request)) {
+    return new Response(null, { status: 403 });
+  }
   return new Response(null, {
     status: 204,
     headers: {
-      'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type',
       'Access-Control-Max-Age': '86400',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
     },
   });
 }
@@ -148,14 +271,28 @@ export async function onRequestOptions() {
 export async function onRequestPost(context) {
   const { request, env } = context;
 
+  if (!isOriginAllowed(request)) {
+    return jsonResponse({ error: 'FORBIDDEN_ORIGIN', message: '禁止跨站提交短码请求' }, 403);
+  }
+
   if (!env || !env.BOX_BINDS) {
     return jsonResponse(
       {
         error: 'KV_NOT_CONFIGURED',
-        message: '尚未在 Cloudflare Pages 绑定 BOX_BINDS KV 命名空间，当前可先使用 Base64 长码导入/绑定',
+        message: '短码云端存储服务暂未启用，当前可先使用 Base64 长码导入/绑定',
       },
       503
     );
+  }
+
+  const contentType = request && request.headers && typeof request.headers.get === 'function'
+    ? request.headers.get('content-type')
+    : null;
+  if (contentType) {
+    const mediaType = contentType.split(';')[0].trim().toLowerCase();
+    if (mediaType !== 'application/json') {
+      return jsonResponse({ error: 'UNSUPPORTED_MEDIA_TYPE', message: '请求 Content-Type 必须为 application/json' }, 415);
+    }
   }
 
   const rl = await checkRateLimit(request, 'post', POST_RATE_LIMIT);
@@ -163,33 +300,18 @@ export async function onRequestPost(context) {
     return jsonResponse(
       { error: 'RATE_LIMITED', message: '生成短码过于频繁，请稍后再试' },
       429,
-      {
-        'Retry-After': String(rl.retryAfter || RATE_WINDOW_SECONDS),
-        'Cache-Control': 'no-store',
-      }
+      { 'Retry-After': String(rl.retryAfter || RATE_WINDOW_SECONDS) }
     );
-  }
-
-  const contentLengthHeader =
-    request && request.headers && typeof request.headers.get === 'function'
-      ? request.headers.get('content-length')
-      : null;
-  if (contentLengthHeader !== null && contentLengthHeader !== '') {
-    const declaredLen = Number(contentLengthHeader);
-    if (Number.isFinite(declaredLen) && declaredLen > MAX_PAYLOAD_BYTES) {
-      return jsonResponse({ error: 'PAYLOAD_TOO_LARGE', message: '请求体积超出 64KB 限制' }, 413);
-    }
   }
 
   let bodyText = '';
   try {
-    bodyText = await request.text();
-  } catch {
+    bodyText = await readBoundedText(request, MAX_PAYLOAD_BYTES);
+  } catch (err) {
+    if (err && err.status === 413) {
+      return jsonResponse({ error: 'PAYLOAD_TOO_LARGE', message: '请求体积超出 64KB 限制' }, 413);
+    }
     return jsonResponse({ error: 'INVALID_BODY', message: '读取请求体失败' }, 400);
-  }
-
-  if (new TextEncoder().encode(bodyText).length > MAX_PAYLOAD_BYTES) {
-    return jsonResponse({ error: 'PAYLOAD_TOO_LARGE', message: '请求体积超出 64KB 限制' }, 413);
   }
 
   let body;
@@ -203,12 +325,12 @@ export async function onRequestPost(context) {
     return jsonResponse({ error: 'INVALID_JSON', message: '请求体必须是 JSON 对象' }, 400);
   }
 
-  const boxCheck = validateAndCount(body.box, SUPPORT_ITEM_RE);
+  const boxCheck = validateAndCanonicalizeSupport(body.box);
   if (!boxCheck.ok) {
     return jsonResponse({ error: 'INVALID_BOX', message: boxCheck.error }, 400);
   }
 
-  const cidolCheck = validateAndCount(body.cidol, CIDOL_ITEM_RE);
+  const cidolCheck = validateAndCanonicalizeCidol(body.cidol);
   if (!cidolCheck.ok) {
     return jsonResponse({ error: 'INVALID_CIDOL', message: cidolCheck.error }, 400);
   }
@@ -220,58 +342,63 @@ export async function onRequestPost(context) {
     );
   }
 
-  // 幂等去重：相同卡片快照优先复用未过期的已有短码
-  const hashKey = await computePayloadHashKey(boxCheck.clean, cidolCheck.clean);
-  const existingCode = await env.BOX_BINDS.get(hashKey);
-  if (existingCode) {
-    const existingRaw = await env.BOX_BINDS.get(existingCode);
-    if (existingRaw) {
-      try {
-        const existingRecord = JSON.parse(existingRaw);
-        if (existingRecord && typeof existingRecord === 'object' && !Array.isArray(existingRecord)) {
-          return jsonResponse({ ...existingRecord, reused: true }, 200, {
-            'Cache-Control': 'no-store',
-          });
+  try {
+    // 幂等去重：按规范化重编码后的内容哈希优先复用未过期的已有短码
+    const hashKey = await computePayloadHashKey(boxCheck.clean, cidolCheck.clean);
+    const existingCode = await env.BOX_BINDS.get(hashKey);
+    if (existingCode) {
+      const existingRaw = await env.BOX_BINDS.get(existingCode);
+      if (existingRaw) {
+        try {
+          const existingRecord = JSON.parse(existingRaw);
+          if (existingRecord && typeof existingRecord === 'object' && !Array.isArray(existingRecord)) {
+            return jsonResponse({ ...existingRecord, reused: true }, 200);
+          }
+        } catch {
+          // 已损坏的旧记录继续往下重新分配
         }
-      } catch {
-        // 已损坏的旧记录继续往下重新分配
       }
     }
-  }
 
-  let allocatedCode = '';
-  for (let i = 0; i < MAX_ALLOC_ATTEMPTS; i += 1) {
-    const candidate = allocShortCode();
-    const existing = await env.BOX_BINDS.get(candidate);
-    if (existing === null) {
-      allocatedCode = candidate;
-      break;
+    let allocatedCode = '';
+    for (let i = 0; i < MAX_ALLOC_ATTEMPTS; i += 1) {
+      const candidate = allocShortCode();
+      const existing = await env.BOX_BINDS.get(candidate);
+      if (existing === null) {
+        allocatedCode = candidate;
+        break;
+      }
     }
-  }
 
-  if (!allocatedCode) {
+    if (!allocatedCode) {
+      return jsonResponse(
+        { error: 'ALLOC_FAILED', message: '短码分配碰撞重试超限，请稍后再试' },
+        503
+      );
+    }
+
+    const nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const record = {
+      v: 1,
+      code: allocatedCode,
+      box: boxCheck.clean,
+      cidol: cidolCheck.clean,
+      box_count: boxCheck.count,
+      cidol_count: cidolCheck.count,
+      created_at: nowIso,
+    };
+
+    await env.BOX_BINDS.put(allocatedCode, JSON.stringify(record), {
+      expirationTtl: BIND_TTL_SECONDS,
+    });
+    await env.BOX_BINDS.put(hashKey, allocatedCode, {
+      expirationTtl: BIND_TTL_SECONDS,
+    });
+    return jsonResponse(record, 201);
+  } catch {
     return jsonResponse(
-      { error: 'ALLOC_FAILED', message: '短码分配碰撞重试超限，请稍后再试' },
+      { error: 'STORAGE_UNAVAILABLE', message: '短码存储服务暂时不可用，请稍后重试' },
       503
     );
   }
-
-  const nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
-  const record = {
-    v: 1,
-    code: allocatedCode,
-    box: boxCheck.clean,
-    cidol: cidolCheck.clean,
-    box_count: boxCheck.count,
-    cidol_count: cidolCheck.count,
-    created_at: nowIso,
-  };
-
-  await env.BOX_BINDS.put(allocatedCode, JSON.stringify(record), {
-    expirationTtl: BIND_TTL_SECONDS,
-  });
-  await env.BOX_BINDS.put(hashKey, allocatedCode, {
-    expirationTtl: BIND_TTL_SECONDS,
-  });
-  return jsonResponse(record, 201, { 'Cache-Control': 'no-store' });
 }

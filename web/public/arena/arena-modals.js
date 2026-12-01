@@ -14,7 +14,7 @@ import {
   formatStageTitle,
   iconImg,
   pctFmt,
-} from './arena-i18n.js?v=20261201-v7';
+} from './arena-i18n.js?v=20261201-v8';
 
 const TRUE_END_SCENARIOS = [
   ['hajime', '初'],
@@ -77,7 +77,7 @@ export function createModals(Core, previewStages) {
   function getDialogState(dialog) {
     let st = dialogStates.get(dialog);
     if (!st) {
-      st = { trigger: null, timer: null, backdropDown: false };
+      st = { trigger: null, timer: null, backdropDown: false, onDismiss: null };
       dialogStates.set(dialog, st);
     }
     return st;
@@ -86,6 +86,7 @@ export function createModals(Core, previewStages) {
   function restoreDialogFocus(st) {
     const trigger = st?.trigger;
     st.trigger = null;
+    if (document.querySelector('dialog[open]')) return;
     if (trigger && trigger.isConnected && typeof trigger.focus === 'function') {
       try {
         trigger.focus({ preventScroll: true });
@@ -101,6 +102,19 @@ export function createModals(Core, previewStages) {
     dialog.addEventListener('cancel', (e) => {
       e.preventDefault();
       closeDialog(dialog);
+    });
+    dialog.addEventListener('close', () => {
+      const st = getDialogState(dialog);
+      if (st.timer) {
+        clearTimeout(st.timer);
+        st.timer = null;
+      }
+      st.backdropDown = false;
+      delete dialog.dataset.closing;
+      const dismiss = st.onDismiss;
+      st.onDismiss = null;
+      if (typeof dismiss === 'function') dismiss();
+      restoreDialogFocus(st);
     });
     dialog.addEventListener('pointerdown', (e) => {
       const st = getDialogState(dialog);
@@ -130,7 +144,7 @@ export function createModals(Core, previewStages) {
     });
   }
 
-  function openDialog(dialog, focusEl) {
+  function openDialog(dialog, focusEl, opts = {}) {
     if (!dialog) return;
     wireDialog(dialog);
     const st = getDialogState(dialog);
@@ -138,9 +152,14 @@ export function createModals(Core, previewStages) {
       clearTimeout(st.timer);
       st.timer = null;
     }
+    st.backdropDown = false;
+    st.onDismiss = typeof opts.onDismiss === 'function' ? opts.onDismiss : null;
     delete dialog.dataset.closing;
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (active && !dialog.contains(active)) {
+      st.trigger = active;
+    }
     if (!dialog.open) {
-      st.trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       dialog.showModal();
     }
     if (focusEl && typeof focusEl.focus === 'function') {
@@ -148,15 +167,16 @@ export function createModals(Core, previewStages) {
     }
   }
 
-  function closeDialog(dialog) {
+  function closeDialog(dialog, { invokeDismiss = true } = {}) {
     if (!dialog || !dialog.open) return;
     const st = getDialogState(dialog);
+    if (!invokeDismiss) st.onDismiss = null;
     if (dialog.dataset.closing === 'true') return;
+    st.backdropDown = false;
     const finish = () => {
       st.timer = null;
       delete dialog.dataset.closing;
       if (dialog.open) dialog.close();
-      restoreDialogFocus(st);
     };
     if (prefersReducedMotion()) {
       finish();
@@ -197,11 +217,19 @@ export function createModals(Core, previewStages) {
   }
 
   document.addEventListener('click', (e) => {
-    if (!stageMenu || stageMenu.hidden) return;
-    if (stageDropdown && !stageDropdown.contains(e.target)) closeStageDropdown(false);
+    if (!stageMenu || stageMenu.hidden || stageMenu.classList.contains('is-closing')) return;
+    const path = typeof e.composedPath === 'function' ? e.composedPath() : null;
+    const inside = path ? path.includes(stageDropdown) : Boolean(stageDropdown && stageDropdown.contains(e.target));
+    if (stageDropdown && !inside) closeStageDropdown(false);
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && stageMenu && !stageMenu.hidden) {
+    if (
+      e.key === 'Escape' &&
+      stageMenu &&
+      !stageMenu.hidden &&
+      !stageMenu.classList.contains('is-closing') &&
+      !document.querySelector('dialog[open]')
+    ) {
       e.preventDefault();
       closeStageDropdown(true);
     }
@@ -229,7 +257,8 @@ export function createModals(Core, previewStages) {
     tabsHost.replaceChildren(...tabKeys.map((key) => {
       const btn = el('button', STAGE_TYPE_LABELS[key], 'filter-chip' + (stageTab === key ? ' active' : ''));
       btn.type = 'button';
-      btn.onclick = () => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
         stageTab = key;
         renderStageDialog();
       };
@@ -894,7 +923,7 @@ export function createModals(Core, previewStages) {
   // ---------------- 4. 手动模式交互弹窗（选卡决策 / 校准手牌 / 校准数值） ----------------
   const manualDialog = document.getElementById('manualModal');
 
-  function openManualSelectionModal(decision, idolId, onResolve) {
+  function openManualSelectionModal(decision, idolId, onResolve, onDismiss) {
     const title = DECISION_TITLE_ZH[decision.type] || '选择技能卡';
     document.getElementById('manualModalTitle').textContent = `${title}（${decision.optional ? '最多 ' : ''}${decision.num} 张）`;
     const body = document.getElementById('manualModalBody');
@@ -922,13 +951,18 @@ export function createModals(Core, previewStages) {
       confirmBtn.type = 'button';
       confirmBtn.disabled = !decision.optional && chosen.size !== decision.num;
       confirmBtn.onclick = () => {
-        closeDialog(manualDialog);
+        closeDialog(manualDialog, { invokeDismiss: false });
         onResolve([...chosen]);
       };
       body.append(grid, confirmBtn);
     };
     render();
-    openDialog(manualDialog);
+    openDialog(manualDialog, null, {
+      onDismiss: () => {
+        if (decision.optional) onResolve([]);
+        else onDismiss?.();
+      },
+    });
   }
 
   function openSetHandModal(state, idolId, onApply) {

@@ -43,6 +43,9 @@
     const dim = featW * featH * 3;
     const keys = Array.isArray(payload.keys) ? payload.keys : [];
     const attrs = Array.isArray(payload.attrs) ? payload.attrs : [];
+    if (keys.length === 0) {
+      throw new Error('支援卡指纹库为空');
+    }
 
     const rawBytes = decodeBase64ToBytes(payload.dataB64);
     const int8 = new Int8Array(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
@@ -528,6 +531,9 @@
    * 扫描单帧 RGBA 图像中的全部支援卡单元格
    */
   function scanRgbaImage(rgba, width, height, db, catalogByKey = {}, meta = {}) {
+    if (!db || !Array.isArray(db.entries) || db.entries.length === 0) {
+      return { cols: [], rows: [], detections: [] };
+    }
     const { cols, rows } = detectGridInRgba(rgba, width, height);
     if (cols.length !== 3 || rows.length === 0) {
       return { cols, rows, detections: [] };
@@ -745,28 +751,38 @@
     canvas.width = targetW;
     canvas.height = scaledH <= LONG_IMAGE_SINGLE_LIMIT ? scaledH : Math.min(scaledH, stripHeight);
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      throw new Error('浏览器无法初始化 2D 画布上下文，无法识别截图');
+    }
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'medium';
 
-    return scanRgbaStrips({
-      width: targetW,
-      height: scaledH,
-      sourceName: options.sourceName || '',
-      stripHeight,
-      overlap,
-      db,
-      catalogByKey,
-      getStripRgba(stripY, curH) {
-        if (canvas.height !== curH) {
-          canvas.height = curH;
-        }
-        ctx.clearRect(0, 0, targetW, curH);
-        const srcY = stripY / scale;
-        const srcSliceH = curH / scale;
-        ctx.drawImage(img, 0, srcY, srcW, srcSliceH, 0, 0, targetW, curH);
-        return ctx.getImageData(0, 0, targetW, curH).data;
-      },
-    });
+    try {
+      return scanRgbaStrips({
+        width: targetW,
+        height: scaledH,
+        sourceName: options.sourceName || '',
+        stripHeight,
+        overlap,
+        db,
+        catalogByKey,
+        getStripRgba(stripY, curH) {
+          if (canvas.height !== curH) {
+            canvas.height = curH;
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'medium';
+          }
+          ctx.clearRect(0, 0, targetW, curH);
+          const srcY = Math.min(srcH - 1, stripY / scale);
+          const srcSliceH = Math.max(1, Math.min(srcH - srcY, curH / scale));
+          ctx.drawImage(img, 0, srcY, srcW, srcSliceH, 0, 0, targetW, curH);
+          return ctx.getImageData(0, 0, targetW, curH).data;
+        },
+      });
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
   }
 
   return {

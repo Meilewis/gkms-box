@@ -8,6 +8,9 @@ const relevantPaths = [
   'packages/gakumas-data',
   'packages/gakumas-engine',
   'packages/gakumas-loadout',
+  'gakumas-tools/simulator',
+  'gakumas-tools/utils',
+  'gakumas-tools/components/SimulatorStats',
 ];
 const { revision } = JSON.parse(readFileSync(new URL('../web/public/arena/meta.json', import.meta.url), 'utf8'));
 if (typeof revision !== 'string' || !/^[a-f0-9]{7,40}$/.test(revision)) throw new Error('竞技场发布版本不合法');

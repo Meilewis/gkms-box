@@ -99,7 +99,31 @@ test('竞技场快照支持 5+5 旧版与 6+6 带豆新版、幂等读回、KV �
   assert.equal(kv.get('g00000123'), 'box data');
   assert.equal((await post(legacySnapshot, 'https://other.example')).status, 403);
   assert.equal((await post({ ...legacySnapshot, result: { ...legacySnapshot.result, bins: Array(12).fill(0) } })).status, 400);
-  assert.equal((await post({ ...legacySnapshot, extra: 'x'.repeat(17_000) })).status, 400);
+  assert.equal((await post({ ...legacySnapshot, extra: 'x'.repeat(17_000) })).status, 413);
+
+  // 4b. supportBonus 150% 放行、超 200%/超 999 赛季/BiDi 控制符拒绝，GET 缓存与损坏/故障状态码
+  const highBonus = structuredClone(legacySnapshot);
+  highBonus.loadout.supportBonus = 1.5;
+  assert.equal((await post(highBonus)).status, 201);
+  const overBonus = structuredClone(legacySnapshot);
+  overBonus.loadout.supportBonus = 2.001;
+  assert.equal((await post(overBonus)).status, 400);
+  const overSeason = structuredClone(legacySnapshot);
+  overSeason.stage.season = 1000;
+  assert.equal((await post(overSeason)).status, 400);
+  const bidiName = structuredClone(legacySnapshot);
+  bidiName.names[0][0] = 'safe\u202eevil';
+  assert.equal((await post(bidiName)).status, 400);
+
+  const okGet = await getSnapshot({ env, params: { code: savedCode } });
+  assert.equal(okGet.status, 200);
+  assert.equal(okGet.headers.get('cache-control'), 'public, max-age=3600');
+  assert.equal(okGet.headers.get('x-content-type-options'), 'nosniff');
+
+  kv.set('arena:snapshot:a9999999999', '{broken_json');
+  assert.equal((await getSnapshot({ env, params: { code: 'a9999999999' } })).status, 500);
+  const brokenKvEnv = { BOX_BINDS: { get: async () => { throw new Error('kv down'); } } };
+  assert.equal((await getSnapshot({ env: brokenKvEnv, params: { code: savedCode } })).status, 503);
 
   // 5. 前后端 arena-snapshot 模块完全等价
   assert.equal(webSchema.CODE_PATTERN.source, apiSchema.CODE_PATTERN.source);

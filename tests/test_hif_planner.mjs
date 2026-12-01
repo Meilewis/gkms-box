@@ -901,8 +901,10 @@ test('配卡期间主线程可响应，连续任务复用线程并切换卡表',
     assert.equal((await second).ok, false);
     const broken = solver.solve(idol, null, { cards: [] }, {}, {});
     const queued = solver.solve(idol, null, engine, supportByKey, {});
-    const failures = await Promise.allSettled([broken, queued]);
-    assert.ok(failures.every((job) => job.status === 'rejected'));
+    const [brokenRes, queuedRes] = await Promise.allSettled([broken, queued]);
+    assert.equal(brokenRes.status, 'rejected', '坏卡表任务应精准失败');
+    assert.equal(queuedRes.status, 'fulfilled', '单任务异常隔离，不得误杀队列中的后续正常任务');
+    assert.equal(queuedRes.value.result.rating.finalRating, 35488);
     const recovered = await solver.solve(idol, null, engine, supportByKey, {});
     assert.equal(recovered.result.rating.finalRating, 35488);
     const third = solver.solve(idol, null, engine, supportByKey, {});
@@ -912,4 +914,20 @@ test('配卡期间主线程可响应，连续任务复用线程并切换卡表',
     clearInterval(timer);
     solver.close();
   }
+});
+
+test('HIF 参数解码兼容历史旧默认参数码且错误文案不回显用户输入明文', () => {
+  const HifParamsCodec = require(path.join(PLUGIN_DIR, 'hif-params-codec.js'));
+  // 旧参数码恰好包含与当前默认值相同的 B39=16,B40=30，应平滑解码为默认配置
+  const sameAsDefaultCode = 'hp1_' + Buffer.from('B39=16,B40=30').toString('base64url');
+  const decDefault = HifParamsCodec.decodeHifParams(sameAsDefaultCode);
+  assert.equal(decDefault.ok, true);
+  assert.equal(decDefault.code, '');
+  assert.deepEqual(decDefault.overrides, {});
+
+  // 含非法键名/恶意内容时，错误文案不得回显用户原始文本
+  const evilCode = 'hp1_' + Buffer.from('<at type="all"/>=999').toString('base64url');
+  const decEvil = HifParamsCodec.decodeHifParams(evilCode);
+  assert.equal(decEvil.ok, false);
+  assert.ok(!decEvil.error.includes('<at'), 'HIF 参数报错不得回显原始恶意键名');
 });

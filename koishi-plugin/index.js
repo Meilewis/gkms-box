@@ -24,7 +24,8 @@ const COOLDOWN_SWEEP_INTERVAL_MS = 10 * 60 * 1000;
 const MAX_SHORT_RECORD_CHARS = 262144;
 const MAX_BIND_TOKENS = 2;
 const MAX_BIND_TOKEN_LENGTH = 65536;
-const BIND_TOKEN_RE = /^(?:g\d{8}|[A-Za-z0-9+/]{6,}={0,2})$/i;
+const SHORT_BIND_TOKEN_RE = /^g\d{8}$/i;
+const B64_BIND_TOKEN_RE = /^(?=.{8,})[A-Za-z0-9+/]+={0,2}$/;
 
 const CHAR_ALIASES = {
   amao: ['amao', '有村麻央', '有村', '麻央'],
@@ -134,6 +135,24 @@ function truncateText(str, maxChars) {
   const chars = Array.from(String(str ?? ''));
   if (chars.length <= maxChars) return chars.join('');
   return `${chars.slice(0, maxChars).join('')}…`;
+}
+
+function formatSafeWebHost(rawUrl) {
+  const raw = String(rawUrl || '').trim();
+  if (!raw) return '';
+  try {
+    const u = new URL(raw);
+    const pathPart = u.pathname && u.pathname !== '/' ? u.pathname.replace(/\/+$/, '') : '';
+    return `${u.host.replace(/\./g, '·')}${pathPart}`;
+  } catch (_) {
+    return raw.replace(/^https?:\/\//i, '').replace(/\./g, '·');
+  }
+}
+
+function sanitizePlainLabel(str) {
+  return String(str ?? '')
+    .replace(/\bhttps?:\/\/\S+/gi, '[链接]')
+    .replace(/\b(?:[a-z0-9-]+\.)+(?:com|cn|net|org|xyz|io|me|tv|gg|jp|app|dev|moe|top|cc|co)\b(?:\/\S*)?/gi, '[域名]');
 }
 
 function resolveDataDir(baseDir, configured) {
@@ -352,6 +371,23 @@ function parseQueryArgs(rawArgs, characters) {
   return { mode, character };
 }
 
+function isLikelyBoxBindToken(tk, explicitBox) {
+  if (SHORT_BIND_TOKEN_RE.test(tk)) return true;
+  if (!B64_BIND_TOKEN_RE.test(tk) || tk.length % 4 !== 0) return false;
+  if (explicitBox) return true;
+  // 未显式写 "box" 前缀时，排除纯数字 UID（如 12345678）与非 ASCII 乱码，避免抢占其他插件的「绑定」指令
+  if (/^\d+$/.test(tk)) return false;
+  if (tk.length > MAX_BIND_TOKEN_LENGTH) return true;
+  try {
+    const buf = Buffer.from(tk, 'base64');
+    if (buf.toString('base64').replace(/=+$/, '') !== tk.replace(/=+$/, '')) return false;
+    const text = buf.toString('utf8');
+    return /^[\x20-\x7e]+$/.test(text);
+  } catch (_) {
+    return false;
+  }
+}
+
 /**
  * 解析「绑定」指令：返回 null 表示不是绑定指令（交给后续中间件）；
  * 返回 { tokens } 表示合法的绑定指令（tokens 可能为空数组，表示缺少代码）。
@@ -362,14 +398,16 @@ function parseBindCommand(plainText) {
   if (!m) return null;
   const tail = m[1];
   const candidates = [];
-  if (/^\s*box/i.test(tail)) candidates.push(tail.replace(/^\s*box/i, ''));
-  candidates.push(tail);
+  if (/^\s*box(?:\s|\+|$)/i.test(tail)) {
+    candidates.push({ raw: tail.replace(/^\s*box/i, ''), explicitBox: true });
+  }
+  candidates.push({ raw: tail, explicitBox: false });
 
-  for (const cand of candidates) {
-    const rest = cand.replace(/^[\s+]+/, '').trim();
+  for (const { raw, explicitBox } of candidates) {
+    const rest = raw.replace(/^[\s+]+/, '').trim();
     if (!rest) return { tokens: [] };
     const tokens = rest.split(/\s+/).filter(Boolean);
-    if (tokens.length > 0 && tokens.every((tk) => BIND_TOKEN_RE.test(tk))) {
+    if (tokens.length > 0 && tokens.every((tk) => isLikelyBoxBindToken(tk, explicitBox))) {
       return { tokens };
     }
   }
@@ -590,16 +628,17 @@ function formatHifResolveError(resolved, botName) {
 
 function buildHelpMessage(config, catalog) {
   const bot = config.botDisplayName || 'Bot';
+  const safeHost = formatSafeWebHost(config.webUrl);
   const lines = [
     `【${bot} · 学园偶像大师 BOX 助手】`,
-    config.webUrl
-      ? `网页点卡工具：${config.webUrl}`
+    safeHost
+      ? `网页点卡工具（防风控脱敏域名）：${safeHost}（请将 · 换回 . 并在浏览器打开，或查看群公告入口）`
       : '网页工具：尚未配置自定义域名（当前已可直接发送 Base64 代码进行绑定与拼图）',
     '',
     '可用指令：',
-    `1. @${bot} 绑定 — 获取网页链接与使用说明`,
+    `1. @${bot} 绑定 — 获取网页入口与使用说明`,
     `2. @${bot} 绑定+代码 — 绑定/更新你的 BOX（例如：@${bot} 绑定 g12345678）`,
-    `3. @${bot} 查box / 晒box — 生成自己的持卡统计与拼图（30 秒后自动撤回）`,
+    `3. @${bot} 查box / 晒box — 生成自己的持卡统计与离线拼图（30 秒后自动撤回）`,
     `4. @${bot} 查box 支援卡 / P卡 / 筱泽广 — 按分类或偶像查看自己的 BOX（仅支持查自己）`,
     `5. @${bot} 解绑box — 清除已绑定的数据`,
     `6. @${bot} hif配卡 <P卡名/角色+流派> [1sp|2sp|3sp] [hp1_参数码] — 根据已绑定的 BOX 生成最优 6 配卡拼图`,
@@ -654,6 +693,37 @@ function validateShortBindPayload(body) {
   return body;
 }
 
+async function readBoundedResponseText(res, maxBytes) {
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const text = await res.text();
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+      throw new Error('短码服务返回的数据体积异常');
+    }
+    return text;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error('短码服务返回的数据体积异常');
+      }
+      chunks.push(value);
+    }
+  } catch (err) {
+    await reader.cancel().catch(() => {});
+    throw err;
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total).toString('utf8');
+}
+
 async function fetchShortBindRecord(apiBase, code) {
   const url = `${apiBase.replace(/\/$/, '')}/api/binds/${encodeURIComponent(code)}`;
   const maxAttempts = 2;
@@ -670,23 +740,22 @@ async function fetchShortBindRecord(apiBase, code) {
       lastErr = err;
       if (attempt < maxAttempts) continue;
       const reason = (err && err.cause && err.cause.code) || (err && err.code) || (err && err.message) || String(err);
-      throw new Error(`连接短码服务超时或网络异常（${reason}）`);
+      throw new Error(`连接短码服务超时或网络异常（${HifXlsxImporter.sanitizeErrorText(reason)}）`);
     }
 
     const lenHeader = res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-length') : null;
     if (lenHeader !== null && lenHeader !== undefined && lenHeader !== '' && Number(lenHeader) > MAX_SHORT_RECORD_CHARS) {
+      await res.body?.cancel().catch(() => {});
       throw new Error('短码服务返回的数据体积异常');
     }
 
     let text = '';
     try {
-      text = await res.text();
+      text = await readBoundedResponseText(res, MAX_SHORT_RECORD_CHARS);
     } catch (err) {
+      if (err && err.message === '短码服务返回的数据体积异常') throw err;
       if (res.ok) throw new Error('读取短码服务响应失败');
       text = '';
-    }
-    if (text.length > MAX_SHORT_RECORD_CHARS) {
-      throw new Error('短码服务返回的数据体积异常');
     }
 
     let body = null;
@@ -697,7 +766,9 @@ async function fetchShortBindRecord(apiBase, code) {
     }
 
     if (!res.ok) {
-      const serverMsg = body && typeof body === 'object' && typeof body.message === 'string' ? body.message : '';
+      const serverMsg = body && typeof body === 'object' && typeof body.message === 'string'
+        ? HifXlsxImporter.sanitizeErrorText(body.message)
+        : '';
       const errMsg = serverMsg || `读取短码 ${code} 失败（HTTP ${res.status}）`;
       if (res.status >= 500 && attempt < maxAttempts) {
         lastErr = new Error(errMsg);
@@ -776,14 +847,6 @@ async function sendAndAutoRecall(ctx, session, payload, recallSeconds, logger, l
 function apply(ctx, config) {
   const logger = ctx.logger('gkms-box');
   let solver = null;
-  const handleArena = installArena(ctx, config, {
-    canTriggerInSession, isAdminSession, textReply, renderer, logger,
-    getPendingCount: () => (solver ? solver.pending.size : 0) + renderer.getPendingRenderCount(),
-    imageReply: (buffer, code) => [
-      h.image(buffer, 'image/jpeg', { title: 'gkms_arena.jpg' }),
-      h.text('\n竞技场短码：' + code + '（可在网页竞技场模拟页输入短码还原）'),
-    ],
-  });
   const dataDir = resolveDataDir(ctx.baseDir, config.dataDir);
   let catalog;
 
@@ -800,6 +863,70 @@ function apply(ctx, config) {
     logger.error('加载学马仕卡池目录失败：%s', err.message);
     return;
   }
+
+  const renderCooldowns = new Map();
+  const slangCooldowns = new Map();
+  const bindLocks = new Map();
+  let isUpdatingCards = false;
+
+  const acquireRenderCooldown = (session) => {
+    const isBypass = isAdminSession(ctx, session);
+    const cdMs = (config.cooldownSeconds || 0) * 1000;
+    if (isBypass || cdMs <= 0 || !session || !session.userId) {
+      return { ok: true, remainSeconds: 0, commit() {}, release() {} };
+    }
+    const key = `${session.platform || 'unknown'}:${String(session.userId)}`;
+    const now = Date.now();
+    const lastTs = renderCooldowns.get(key) || 0;
+    const diff = now - lastTs;
+    if (diff < cdMs) {
+      return { ok: false, remainSeconds: Math.ceil((cdMs - diff) / 1000), commit() {}, release() {} };
+    }
+    const tokenTs = now;
+    renderCooldowns.set(key, tokenTs);
+    return {
+      ok: true,
+      remainSeconds: 0,
+      commit() {
+        if (renderCooldowns.get(key) === tokenTs) {
+          renderCooldowns.set(key, Date.now());
+        }
+      },
+      release() {
+        if (renderCooldowns.get(key) === tokenTs) {
+          renderCooldowns.delete(key);
+        }
+      },
+    };
+  };
+
+  let handleArena = null;
+  const getTotalPendingCount = () =>
+    (solver ? solver.pending.size : 0) +
+    renderer.getPendingRenderCount() +
+    (handleArena && typeof handleArena.getInFlightCount === 'function' ? handleArena.getInFlightCount() : 0);
+
+  handleArena = installArena(ctx, config, {
+    canTriggerInSession, isAdminSession, textReply, renderer, logger,
+    getPendingCount: getTotalPendingCount,
+    acquireRenderCooldown,
+    imageReply: (buffer, code) => [
+      h.image(buffer, 'image/jpeg', { title: 'gkms_arena.jpg' }),
+      h.text('\n竞技场短码：' + code + '（可在网页竞技场模拟页输入短码还原）'),
+    ],
+  });
+
+  const runWithBindLock = (userKey, task) => {
+    const prev = bindLocks.get(userKey) || Promise.resolve();
+    const next = prev.then(task, task);
+    const cleanup = next.finally(() => {
+      if (bindLocks.get(userKey) === cleanup) {
+        bindLocks.delete(userKey);
+      }
+    });
+    bindLocks.set(userKey, cleanup);
+    return next;
+  };
 
   const { HifWorker } = require('./hif-worker');
   solver = new HifWorker();
@@ -842,10 +969,6 @@ function apply(ctx, config) {
     },
     { primary: 'userKey' }
   );
-
-  const renderCooldowns = new Map();
-  const slangCooldowns = new Map();
-  let isUpdatingCards = false;
 
   if (typeof ctx.setInterval === 'function') {
     ctx.setInterval(() => {
@@ -1125,11 +1248,12 @@ function apply(ctx, config) {
     if (bindCmd) {
       const tokens = bindCmd.tokens;
       if (!tokens.length) {
+        const safeHost = formatSafeWebHost(config.webUrl);
         return textReply(
           (
             `请附上从网页生成的 9 位短码或 Base64 代码，例如：\n` +
             `@${botName} 绑定 g12345678\n` +
-            (config.webUrl ? `网页工具：${config.webUrl}` : '')
+            (safeHost ? `网页工具（防风控脱敏域名）：${safeHost}（将 · 换回 . 访问）` : '')
           ).trim()
         );
       }
@@ -1144,119 +1268,143 @@ function apply(ctx, config) {
         return textReply('绑定代码长度超出允许上限，请重新从网页或导出器复制。');
       }
 
-      const existingRows = await ctx.database.get('gkms_box_binding', { userKey });
-      const prev = existingRows[0] || {
-        userKey,
-        shortCode: '',
-        supportCode: '',
-        cidolCode: '',
-        supportCount: 0,
-        cidolCount: 0,
-      };
+      return await runWithBindLock(userKey, async () => {
+        // 先完成全部短码网络拉取与解码校验，再读取数据库合并，避免并发覆盖竞态
+        const parsedOps = [];
+        for (const tk of uniqueTokens) {
+          const detected = Codec.detectCodePayload(tk, catalog.supportByKey, catalog.cidolByKey);
+          if (detected.kind === 'short') {
+            const apiBase = (config.apiBaseUrl || config.webUrl || '').trim();
+            if (!apiBase) {
+              return textReply(
+                '当前尚未配置 Cloudflare 短码接口地址，请先发送 Base64 长码绑定，或等管理员绑定好自定义域名。'
+              );
+            }
+            let payload;
+            try {
+              payload = await fetchShortBindRecord(apiBase, detected.code);
+            } catch (err) {
+              return textReply(`读取短码失败：${truncateText(err && err.message ? err.message : err, 80)}`);
+            }
+            let supRes = null;
+            let cidRes = null;
+            if (payload.box) {
+              supRes = Codec.decodeSupportBox(payload.box, catalog.supportByKey);
+              if (!supRes.ok) return textReply(`短码中的支援卡数据无效：${truncateText(supRes.error, 80)}`);
+            }
+            if (payload.cidol) {
+              cidRes = Codec.decodeCidolBox(payload.cidol, catalog.cidolByKey);
+              if (!cidRes.ok) return textReply(`短码中的P卡数据无效：${truncateText(cidRes.error, 80)}`);
+            }
+            parsedOps.push({ kind: 'short', code: detected.code, supRes, cidRes });
+            continue;
+          }
 
-      let nextShortCode = prev.shortCode || '';
-      let nextSupportCode = prev.supportCode || '';
-      let nextCidolCode = prev.cidolCode || '';
-      let nextSupportCount = prev.supportCount || 0;
-      let nextCidolCount = prev.cidolCount || 0;
-      let convertedFromLevel = false;
-      const updatedParts = [];
+          if (detected.kind === 'support') {
+            parsedOps.push({ kind: 'support', decoded: detected.decoded });
+            continue;
+          }
 
-      for (const tk of uniqueTokens) {
-        const detected = Codec.detectCodePayload(tk, catalog.supportByKey, catalog.cidolByKey);
-        if (detected.kind === 'short') {
-          const apiBase = (config.apiBaseUrl || config.webUrl || '').trim();
-          if (!apiBase) {
-            return textReply(
-              '当前尚未配置 Cloudflare 短码接口地址，请先发送 Base64 长码绑定，或等管理员绑定好自定义域名。'
-            );
+          if (detected.kind === 'cidol') {
+            parsedOps.push({ kind: 'cidol', decoded: detected.decoded });
+            continue;
           }
-          let payload;
-          try {
-            payload = await fetchShortBindRecord(apiBase, detected.code);
-          } catch (err) {
-            return textReply(`读取短码失败：${truncateText(err && err.message ? err.message : err, 80)}`);
-          }
-          nextShortCode = detected.code;
-          if (payload.box) {
-            const decSup = Codec.decodeSupportBox(payload.box, catalog.supportByKey);
-            if (!decSup.ok) return textReply(`短码中的支援卡数据无效：${truncateText(decSup.error, 80)}`);
-            if (decSup.format === 'level') convertedFromLevel = true;
-            nextSupportCode = decSup.b64;
-            nextSupportCount = decSup.items.length;
-            updatedParts.push(`支援卡 ${nextSupportCount} 张`);
-          } else {
-            nextSupportCode = '';
-            nextSupportCount = 0;
-          }
-          if (payload.cidol) {
-            const decCid = Codec.decodeCidolBox(payload.cidol, catalog.cidolByKey);
-            if (!decCid.ok) return textReply(`短码中的P卡数据无效：${truncateText(decCid.error, 80)}`);
-            nextCidolCode = decCid.b64;
-            nextCidolCount = decCid.items.length;
-            updatedParts.push(`P卡 ${nextCidolCount} 项`);
-          } else {
-            nextCidolCode = '';
-            nextCidolCount = 0;
-          }
-          continue;
+
+          const reason = truncateText(detected.error || '无法识别的代码格式', 80);
+          return textReply(
+            `绑定失败：${reason}。请复制完整的 9 位短码（g########）或网页生成的 Base64 代码。`
+          );
         }
 
-        if (detected.kind === 'support') {
-          nextShortCode = '';
-          if (detected.decoded.format === 'level') convertedFromLevel = true;
-          nextSupportCode = detected.decoded.b64;
-          nextSupportCount = detected.decoded.items.length;
-          updatedParts.push(`支援卡 ${nextSupportCount} 张`);
-          continue;
-        }
-
-        if (detected.kind === 'cidol') {
-          nextShortCode = '';
-          nextCidolCode = detected.decoded.b64;
-          nextCidolCount = detected.decoded.items.length;
-          updatedParts.push(`P卡 ${nextCidolCount} 项`);
-          continue;
-        }
-
-        const reason = truncateText(detected.error || '无法识别的代码格式', 80);
-        return textReply(
-          `绑定失败：${reason}。请复制完整的 9 位短码（g########）或网页生成的 Base64 代码。`
-        );
-      }
-
-      if (!nextSupportCode && !nextCidolCode) {
-        return textReply('没有解析到有效的持有卡片，请确认网页中至少勾选了 1 张卡片后再导出代码。');
-      }
-
-      await ctx.database.upsert('gkms_box_binding', [
-        {
+        const existingRows = await ctx.database.get('gkms_box_binding', { userKey });
+        const prev = existingRows[0] || {
           userKey,
-          shortCode: nextShortCode,
-          supportCode: nextSupportCode,
-          cidolCode: nextCidolCode,
-          supportCount: nextSupportCount,
-          cidolCount: nextCidolCount,
-          updatedAt: new Date(),
-        },
-      ]);
+          shortCode: '',
+          supportCode: '',
+          cidolCode: '',
+          supportCount: 0,
+          cidolCount: 0,
+        };
 
-      const levelNote = convertedFromLevel
-        ? '\n（注：已自动从支援卡等级换算为 0~4 破，未升满级的高破卡可按需在网页端微调）'
-        : '';
-      const bindSuccessText =
-        `BOX 绑定成功（本次更新：${updatedParts.join('、')}）！\n` +
-        `当前存档：支援卡 ${nextSupportCount} 张 · P卡与皮肤 ${nextCidolCount} 项\n` +
-        `发送「@${botName} 查box」即可生成你的汇总拼图。` +
-        levelNote;
-      return await sendAndAutoRecall(
-        ctx,
-        session,
-        textReply(bindSuccessText),
-        config.bindSuccessRecallSeconds,
-        logger,
-        'BOX 绑定成功提示'
-      );
+        let nextShortCode = prev.shortCode || '';
+        let nextSupportCode = prev.supportCode || '';
+        let nextCidolCode = prev.cidolCode || '';
+        let nextSupportCount = prev.supportCount || 0;
+        let nextCidolCount = prev.cidolCount || 0;
+        let convertedFromLevel = false;
+        let updatedSupport = false;
+        let updatedCidol = false;
+
+        for (const op of parsedOps) {
+          if (op.kind === 'short') {
+            nextShortCode = op.code;
+            if (op.supRes) {
+              if (op.supRes.format === 'level') convertedFromLevel = true;
+              nextSupportCode = op.supRes.b64;
+              nextSupportCount = op.supRes.items.length;
+              updatedSupport = true;
+            } else {
+              nextSupportCode = '';
+              nextSupportCount = 0;
+            }
+            if (op.cidRes) {
+              nextCidolCode = op.cidRes.b64;
+              nextCidolCount = op.cidRes.items.length;
+              updatedCidol = true;
+            } else {
+              nextCidolCode = '';
+              nextCidolCount = 0;
+            }
+          } else if (op.kind === 'support') {
+            nextShortCode = '';
+            if (op.decoded.format === 'level') convertedFromLevel = true;
+            nextSupportCode = op.decoded.b64;
+            nextSupportCount = op.decoded.items.length;
+            updatedSupport = true;
+          } else if (op.kind === 'cidol') {
+            nextShortCode = '';
+            nextCidolCode = op.decoded.b64;
+            nextCidolCount = op.decoded.items.length;
+            updatedCidol = true;
+          }
+        }
+
+        if (!nextSupportCode && !nextCidolCode) {
+          return textReply('没有解析到有效的持有卡片，请确认网页中至少勾选了 1 张卡片后再导出代码。');
+        }
+
+        await ctx.database.upsert('gkms_box_binding', [
+          {
+            userKey,
+            shortCode: nextShortCode,
+            supportCode: nextSupportCode,
+            cidolCode: nextCidolCode,
+            supportCount: nextSupportCount,
+            cidolCount: nextCidolCount,
+            updatedAt: new Date(),
+          },
+        ]);
+
+        const updatedParts = [];
+        if (updatedSupport) updatedParts.push(`支援卡 ${nextSupportCount} 张`);
+        if (updatedCidol) updatedParts.push(`P卡 ${nextCidolCount} 项`);
+        const levelNote = convertedFromLevel
+          ? '\n（注：已自动从支援卡等级换算为 0~4 破，未升满级的高破卡可按需在网页端微调）'
+          : '';
+        const bindSuccessText =
+          `BOX 绑定成功（本次更新：${updatedParts.join('、')}）！\n` +
+          `当前存档：支援卡 ${nextSupportCount} 张 · P卡与皮肤 ${nextCidolCount} 项\n` +
+          `发送「@${botName} 查box」即可生成你的汇总拼图。` +
+          levelNote;
+        return await sendAndAutoRecall(
+          ctx,
+          session,
+          textReply(bindSuccessText),
+          config.bindSuccessRecallSeconds,
+          logger,
+          'BOX 绑定成功提示'
+        );
+      });
     }
 
     if (queryMatch) {
@@ -1272,6 +1420,7 @@ function apply(ctx, config) {
           '当前制作人',
         32
       );
+      const safeTextOwnerLabel = truncateText(sanitizePlainLabel(ownerLabel) || '当前制作人', 32);
 
       const rows = await ctx.database.get('gkms_box_binding', { userKey });
       if (!rows.length) {
@@ -1327,38 +1476,27 @@ function apply(ctx, config) {
         });
 
       if (mode === 'support' && supportItems.length === 0) {
-        return textReply(`${ownerLabel} 的档案里还没有绑定支援卡数据。`);
+        return textReply(`${safeTextOwnerLabel} 的档案里还没有绑定支援卡数据。`);
       }
       if (mode === 'cidol' && cidolItems.length === 0) {
         return textReply(
           character
-            ? `${ownerLabel} 还没有勾选【${character.name}】的任何角色卡或皮肤。`
-            : `${ownerLabel} 的档案里还没有绑定角色与皮肤数据。`
+            ? `${safeTextOwnerLabel} 还没有勾选【${character.name}】的任何角色卡或皮肤。`
+            : `${safeTextOwnerLabel} 的档案里还没有绑定角色与皮肤数据。`
         );
       }
       if (supportItems.length === 0 && cidolItems.length === 0) {
-        return textReply(`${ownerLabel} 绑定的 BOX 目前为空。`);
+        return textReply(`${safeTextOwnerLabel} 绑定的 BOX 目前为空。`);
       }
 
-      const isBypass = isAdminSession(ctx, session);
-      const cdMs = (config.cooldownSeconds || 0) * 1000;
-      if (!isBypass && cdMs > 0) {
-        const lastTs = renderCooldowns.get(userKey) || 0;
-        const diff = Date.now() - lastTs;
-        if (diff < cdMs) {
-          const remain = Math.ceil((cdMs - diff) / 1000);
-          return textReply(`拼图正在冷却中，请 ${remain} 秒后再试。`);
-        }
+      const cooldown = acquireRenderCooldown(session);
+      if (!cooldown.ok) {
+        return textReply(`拼图正在冷却中，请 ${cooldown.remainSeconds} 秒后再试。`);
       }
 
-      if (solver.pending.size + renderer.getPendingRenderCount() >= MAX_RENDER_PENDING) {
+      if (getTotalPendingCount() >= MAX_RENDER_PENDING) {
+        cooldown.release();
         return textReply('当前查box排队较多，请稍后再试。');
-      }
-
-      let cooldownTs = 0;
-      if (!isBypass && cdMs > 0) {
-        cooldownTs = Date.now();
-        renderCooldowns.set(userKey, cooldownTs);
       }
 
       const summary = Codec.summarizeBox({
@@ -1369,7 +1507,7 @@ function apply(ctx, config) {
         characters: catalog.characters,
       });
 
-      const summaryText = formatSummaryText(ownerLabel, summary, mode, character);
+      const summaryText = formatSummaryText(safeTextOwnerLabel, summary, mode, character);
 
       let rendered;
       try {
@@ -1390,11 +1528,10 @@ function apply(ctx, config) {
         const tooLong = Boolean(err && err.message === '拼图过长');
         if (!tooLong) {
           // 临时性渲染失败不扣冷却；「拼图过长」属于确定性结果，保留冷却防止反复触发渲染
-          if (cooldownTs && renderCooldowns.get(userKey) === cooldownTs) {
-            renderCooldowns.delete(userKey);
-          }
+          cooldown.release();
           logger.error('BOX 拼图渲染失败：%s', err && err.stack ? err.stack : err);
         } else {
+          cooldown.commit();
           logger.warn('[%s] 拼图过长，改为文字统计', userKey);
         }
         return textReply(
@@ -1415,9 +1552,12 @@ function apply(ctx, config) {
       );
 
       if (!rendered || !rendered.buffer || rendered.oversized) {
+        if (rendered && rendered.oversized) cooldown.commit();
+        else cooldown.release();
         return textReply(`${summaryText}\n\n（拼图体积过大，已改为文字统计）`);
       }
 
+      cooldown.commit();
       const queryPayload = [
         h.text(`${summaryText}\n`),
         h.image(rendered.buffer, 'image/jpeg', { title: 'gkms_box.jpg' }),
@@ -1490,32 +1630,15 @@ function apply(ctx, config) {
         return textReply(formatHifResolveError(resolved, botName));
       }
 
-      const isBypass = isAdminSession(ctx, session);
-      const cdMs = (config.cooldownSeconds || 0) * 1000;
-      if (!isBypass && cdMs > 0) {
-        const lastTs = renderCooldowns.get(userKey) || 0;
-        const diff = Date.now() - lastTs;
-        if (diff < cdMs) {
-          const remain = Math.ceil((cdMs - diff) / 1000);
-          return textReply(`拼图正在冷却中，请 ${remain} 秒后再试。`);
-        }
+      const cooldown = acquireRenderCooldown(session);
+      if (!cooldown.ok) {
+        return textReply(`拼图正在冷却中，请 ${cooldown.remainSeconds} 秒后再试。`);
       }
 
-      if (solver.pending.size + renderer.getPendingRenderCount() >= MAX_RENDER_PENDING) {
+      if (getTotalPendingCount() >= MAX_RENDER_PENDING) {
+        cooldown.release();
         return textReply('当前生成排队较多，请稍后再试。');
       }
-
-      let cooldownTs = 0;
-      if (!isBypass && cdMs > 0) {
-        cooldownTs = Date.now();
-        renderCooldowns.set(userKey, cooldownTs);
-      }
-
-      const clearOwnedCooldown = () => {
-        if (cooldownTs && renderCooldowns.get(userKey) === cooldownTs) {
-          renderCooldowns.delete(userKey);
-        }
-      };
 
       const boxLbs = buildFullSupportBoxLbs(catalog.support, decSup.map);
       const baseSolveOptions = extractedParams.hasParams ? extractedParams.decoded.solveOptions : {};
@@ -1527,12 +1650,12 @@ function apply(ctx, config) {
       try {
         solved = await solver.solve(resolved.idol, boxLbs, hifEngine, catalog.supportByKey, solveOptions);
       } catch (err) {
-        clearOwnedCooldown();
+        cooldown.release();
         logger.error('HIF 配卡求解失败：%s', err && err.stack ? err.stack : err);
         return textReply('HIF 配卡计算暂时失败，请稍后重试。');
       }
       if (!solved.ok) {
-        clearOwnedCooldown();
+        cooldown.release();
         return textReply(solved.error);
       }
 
@@ -1549,16 +1672,18 @@ function apply(ctx, config) {
           },
         });
       } catch (err) {
-        clearOwnedCooldown();
+        cooldown.release();
         logger.error('HIF 配卡拼图渲染失败：%s', err && err.stack ? err.stack : err);
         return textReply('HIF 配卡拼图生成暂时失败，请稍后重试。');
       }
 
       if (!rendered || !rendered.buffer || rendered.oversized) {
-        clearOwnedCooldown();
+        if (rendered && rendered.oversized) cooldown.commit();
+        else cooldown.release();
         return textReply('HIF 配卡拼图体积过大，请稍后重试。');
       }
 
+      cooldown.commit();
       logger.info(
         '[%s] HIF配卡完成 idol=%s sp=%d rating=%d size=%d bytes (q=%d, scale=%s)',
         userKey,

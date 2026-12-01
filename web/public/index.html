@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>学园偶像大师 BOX 共享与绑定工具</title>
-  <link rel="stylesheet" href="./tokens.css?v=20261201-v5">
-  <link rel="stylesheet" href="./styles.css?v=20261201-v5">
+  <link rel="stylesheet" href="./tokens.css?v=20261201-v8">
+  <link rel="stylesheet" href="./styles.css?v=20261201-v8">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -27,7 +27,7 @@
           </button>
           <button id="btnExportAllImg" class="btn btn-accent" disabled>
             <span class="btn-icon">✨</span>
-            <span>导出 S+P 总览图</span>
+            <span id="btnExportAllLabel">导出 S+P 总览图</span>
           </button>
         </div>
 
@@ -54,12 +54,12 @@
         </div>
 
         <div class="b64-row">
-          <div class="b64-chip" id="chipCopySupport" title="点击复制支援卡 Base64 代码">
+          <div class="b64-chip" id="chipCopySupport" tabindex="0" role="button" title="点击复制支援卡 Base64 代码">
             <span class="b64-tag">S卡代码</span>
             <span id="supportCodePreview" class="b64-val">暂无持有卡片</span>
             <span class="b64-copy">复制</span>
           </div>
-          <div class="b64-chip" id="chipCopyCidol" title="点击复制角色与皮肤 Base64 代码">
+          <div class="b64-chip" id="chipCopyCidol" tabindex="0" role="button" title="点击复制角色与皮肤 Base64 代码">
             <span class="b64-tag">P卡代码</span>
             <span id="cidolCodePreview" class="b64-val">暂无持有角色</span>
             <span class="b64-copy">复制</span>
@@ -138,8 +138,8 @@
           </ul>
         </div>
 
+        <input id="shotFileInput" type="file" accept="image/*" multiple class="hidden">
         <div id="shotDropZone" class="shot-dropzone">
-          <input id="shotFileInput" type="file" accept="image/*" multiple class="hidden">
           <div class="shot-drop-icon">🖼</div>
           <div class="shot-drop-text">点击选择或拖拽支援卡截图到这里</div>
           <div class="shot-drop-sub">支持单张/多张分段截图与滚动长图（PNG / JPG / WebP，支持一次多选）</div>
@@ -192,10 +192,10 @@
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script src="./codec.js?v=20261201-v5"></script>
-  <script src="./hif-params-codec.js?v=20261201-v7"></script>
-  <script src="./canvas-export.js?v=20261201-v5"></script>
-  <script src="./screenshot-importer.js?v=20261201-v5"></script>
-  <script src="./app.js?v=20261201-v5"></script>
+  <script src="./codec.js?v=20261201-v8"></script>
+  <script src="./hif-params-codec.js?v=20261201-v8"></script>
+  <script src="./canvas-export.js?v=20261201-v8"></script>
+  <script src="./screenshot-importer.js?v=20261201-v8"></script>
+  <script src="./app.js?v=20261201-v8"></script>
 </body>
 </html>

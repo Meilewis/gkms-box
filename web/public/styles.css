@@ -303,6 +303,9 @@ body {
   color: var(--accent-signal);
   font-family: var(--font-mono);
   user-select: text;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-all;
 }
 
 .b64-row {
@@ -1051,6 +1054,7 @@ body {
 
 .c-hif-copy-btn {
   width: 100%;
+  max-width: 100%;
   min-height: 32px;
   margin-top: 2px;
   padding: 0 8px;
@@ -1062,11 +1066,12 @@ body {
   font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
+  display: block;
+  text-align: center;
+  line-height: 30px;
   transition: background-color var(--dur-micro) var(--ease-spring), border-color var(--dur-micro) var(--ease-spring), color var(--dur-micro) var(--ease-spring), transform var(--dur-micro) var(--ease-spring);
 }
 .c-hif-copy-btn:hover {
@@ -1122,6 +1127,7 @@ body {
   z-index: 60;
   background: var(--surface-backdrop);
   backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1147,6 +1153,7 @@ body {
   overflow: hidden;
   background: var(--surface-glass);
   backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-float);
   transform: translateY(14px) scale(0.97);
@@ -1181,15 +1188,24 @@ body {
 .modal-header h3 {
   font-size: 16px;
   font-weight: 800;
+  min-width: 0;
+  flex: 1 1 auto;
+  line-height: 1.3;
 }
 .modal-header-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.modal-header-actions .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .modal-close {
   width: 38px;
   height: 38px;
+  flex-shrink: 0;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-hairline);
   background: var(--surface-2);
@@ -1244,6 +1260,7 @@ body {
   padding: 12px 18px;
   border-top: 1px solid var(--border-hairline);
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
 }
@@ -1268,6 +1285,7 @@ body {
   max-width: calc(100vw - 28px);
   background: var(--surface-glass);
   backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--accent-cool-border);
   color: var(--text-main);
   padding: 11px 18px;
@@ -1693,6 +1711,18 @@ body {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 5px;
+}
+@media (max-width: 480px) {
+  .hp-choice-group {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .modal-header {
+    flex-wrap: wrap;
+    padding: 12px 14px;
+  }
+  .modal-header h3 {
+    font-size: 14.5px;
+  }
 }
 .hp-choice-btn {
   min-height: 36px;

@@ -219,11 +219,13 @@
     if (chosenVariant) {
       try {
         const img = await loadImage(`./${skin.images[chosenVariant]}`);
-        const ratio = Math.max(w / img.naturalWidth, mediaH / img.naturalHeight);
-        const dw = img.naturalWidth * ratio;
-        const dh = img.naturalHeight * ratio;
-        ctx.drawImage(img, x + (w - dw) / 2, y + (mediaH - dh) / 2, dw, dh);
-        drewImg = true;
+        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+          const ratio = Math.max(w / img.naturalWidth, mediaH / img.naturalHeight);
+          const dw = img.naturalWidth * ratio;
+          const dh = img.naturalHeight * ratio;
+          ctx.drawImage(img, x + (w - dw) / 2, y + (mediaH - dh) / 2, dw, dh);
+          drewImg = true;
+        }
       } catch {
         drewImg = false;
       }
@@ -325,90 +327,102 @@
     }
 
     const canvas = document.createElement('canvas');
-    canvas.width = Math.floor(canvasW * scale);
-    canvas.height = Math.floor(rawTotalH * scale);
+    canvas.width = Math.max(1, Math.floor(canvasW * scale));
+    canvas.height = Math.max(1, Math.floor(rawTotalH * scale));
     const ctx = canvas.getContext('2d');
-    ctx.scale(scale, scale);
-
-    ctx.fillStyle = '#070b14';
-    ctx.fillRect(0, 0, canvasW, rawTotalH);
-
-    const hGrad = ctx.createLinearGradient(0, 0, canvasW, headerH);
-    hGrad.addColorStop(0, '#111c3a');
-    hGrad.addColorStop(1, '#191335');
-    ctx.fillStyle = hGrad;
-    ctx.fillRect(0, 0, canvasW, headerH);
-
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = '900 28px "PingFang SC","Microsoft YaHei",sans-serif';
-    const titleMap = {
-      support: '学园偶像大师 · 支援卡 BOX 汇总',
-      cidol: '学园偶像大师 · 角色与皮肤 BOX 汇总',
-      all: '学园偶像大师 · 全图鉴 BOX 汇总',
-    };
-    ctx.fillText(titleMap[mode] || titleMap.all, padX, 46);
-
-    ctx.fillStyle = '#93c5fd';
-    ctx.font = '700 16px sans-serif';
-    const statLine =
-      `支援卡 ${summary.support.owned}/${summary.support.total}（SSR ${summary.support.ssrOwned} · 满破 ${summary.support.maxBreakTotal}）  |  ` +
-      `角色皮肤 ${summary.cidol.owned}/${summary.cidol.total}（SSR ${summary.cidol.ssrOwned}）  |  生成日期 ${new Date().toLocaleDateString('zh-CN')}`;
-    ctx.fillText(statLine, padX, 82);
-
-    let cursorY = headerH + 14;
-
-    if (sItems.length > 0) {
-      ctx.fillStyle = '#38bdf8';
-      ctx.font = '800 18px sans-serif';
-      ctx.fillText(`支援卡（共展示 ${sItems.length} 张）`, padX, cursorY + 22);
-      cursorY += 36;
-      for (let i = 0; i < sItems.length; i += 1) {
-        const col = i % sCols;
-        const row = Math.floor(i / sCols);
-        const x = padX + col * (sW + sGap);
-        const y = cursorY + row * (sH + sGap);
-        const card = sItems[i];
-        await drawSupportItem(ctx, card, supportMap[card.key] ?? 0, x, y, sW, sH, manifestCardSet);
-      }
-      cursorY += sRows * sH + (sRows - 1) * sGap + 24;
+    if (!ctx) {
+      throw new Error('浏览器无法初始化 2D 画布上下文，请释放内存后重试。');
     }
+    try {
+      ctx.scale(scale, scale);
 
-    if (cItems.length > 0) {
-      ctx.fillStyle = '#c084fc';
-      ctx.font = '800 18px sans-serif';
-      ctx.fillText(`角色与皮肤（共展示 ${cItems.length} 项）`, padX, cursorY + 22);
-      cursorY += 36;
-      for (let i = 0; i < cItems.length; i += 1) {
-        const col = i % cCols;
-        const row = Math.floor(i / cCols);
-        const x = padX + col * (cW + cGap);
-        const y = cursorY + row * (cH + cGap);
-        const skin = cItems[i];
-        await drawCidolItem(
-          ctx,
-          skin,
-          (characters && characters[skin.character]) || skin.character.toUpperCase(),
-          cidolVariant,
-          x,
-          y,
-          cW,
-          cH,
-          manifestCidolMap
-        );
+      ctx.fillStyle = '#070b14';
+      ctx.fillRect(0, 0, canvasW, rawTotalH);
+
+      const hGrad = ctx.createLinearGradient(0, 0, canvasW, headerH);
+      hGrad.addColorStop(0, '#111c3a');
+      hGrad.addColorStop(1, '#191335');
+      ctx.fillStyle = hGrad;
+      ctx.fillRect(0, 0, canvasW, headerH);
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '900 28px "PingFang SC","Microsoft YaHei",sans-serif';
+      const titleMap = {
+        support: '学园偶像大师 · 支援卡 BOX 汇总',
+        cidol: '学园偶像大师 · 角色与皮肤 BOX 汇总',
+        all: '学园偶像大师 · 全图鉴 BOX 汇总',
+      };
+      ctx.fillText(titleMap[mode] || titleMap.all, padX, 46);
+
+      ctx.fillStyle = '#93c5fd';
+      ctx.font = '700 16px sans-serif';
+      const statLine =
+        `支援卡 ${summary.support.owned}/${summary.support.total}（SSR ${summary.support.ssrOwned} · 满破 ${summary.support.maxBreakTotal}）  |  ` +
+        `角色皮肤 ${summary.cidol.owned}/${summary.cidol.total}（SSR ${summary.cidol.ssrOwned}）  |  生成日期 ${new Date().toLocaleDateString('zh-CN')}`;
+      ctx.fillText(statLine, padX, 82);
+
+      let cursorY = headerH + 14;
+
+      if (sItems.length > 0) {
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = '800 18px sans-serif';
+        ctx.fillText(`支援卡（共展示 ${sItems.length} 张）`, padX, cursorY + 22);
+        cursorY += 36;
+        for (let i = 0; i < sItems.length; i += 1) {
+          const col = i % sCols;
+          const row = Math.floor(i / sCols);
+          const x = padX + col * (sW + sGap);
+          const y = cursorY + row * (sH + sGap);
+          const card = sItems[i];
+          await drawSupportItem(ctx, card, supportMap[card.key] ?? 0, x, y, sW, sH, manifestCardSet);
+        }
+        cursorY += sRows * sH + (sRows - 1) * sGap + 24;
       }
-      cursorY += cRows * cH + (cRows - 1) * cGap + 20;
+
+      if (cItems.length > 0) {
+        ctx.fillStyle = '#c084fc';
+        ctx.font = '800 18px sans-serif';
+        ctx.fillText(`角色与皮肤（共展示 ${cItems.length} 项）`, padX, cursorY + 22);
+        cursorY += 36;
+        for (let i = 0; i < cItems.length; i += 1) {
+          const col = i % cCols;
+          const row = Math.floor(i / cCols);
+          const x = padX + col * (cW + cGap);
+          const y = cursorY + row * (cH + cGap);
+          const skin = cItems[i];
+          await drawCidolItem(
+            ctx,
+            skin,
+            (characters && characters[skin.character]) || skin.character.toUpperCase(),
+            cidolVariant,
+            x,
+            y,
+            cW,
+            cH,
+            manifestCidolMap
+          );
+        }
+        cursorY += cRows * cH + (cRows - 1) * cGap + 20;
+      }
+
+      ctx.fillStyle = '#64748b';
+      ctx.font = '600 13px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(
+        '数据同步自 vertesan/gakumasu-diff · 非官方同好交流工具 · © Bandai Namco Entertainment Inc.',
+        canvasW / 2,
+        rawTotalH - 16
+      );
+
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+      if (!dataUrl || !dataUrl.startsWith('data:image/')) {
+        throw new Error('图片编码失败（画布可能超出当前设备内存限制）');
+      }
+      return dataUrl;
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
     }
-
-    ctx.fillStyle = '#64748b';
-    ctx.font = '600 13px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(
-      '数据同步自 vertesan/gakumasu-diff · 非官方同好交流工具 · © Bandai Namco Entertainment Inc.',
-      canvasW / 2,
-      rawTotalH - 16
-    );
-
-    return canvas.toDataURL('image/jpeg', 0.88);
   }
 
   root.GkmsCanvasExport = { renderSummaryCanvas };

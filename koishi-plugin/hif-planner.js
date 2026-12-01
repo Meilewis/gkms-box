@@ -110,12 +110,12 @@
     B38: 3,
     B39: 16,
     B40: 30,
-    B41: 4,
+    B41: 0,
     B42: 10,
     B43: 12,
     B44: 10,
     B45: 12,
-    B46: 1,
+    B46: 0,
     B47: 6,
     B48: 2,
     B49: 4,
@@ -176,7 +176,7 @@
         continue;
       }
       if ((ch >= '0' && ch <= '9') || (ch === '.' && i + 1 < len && src[i + 1] >= '0' && src[i + 1] <= '9')) {
-        const m = /^\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(src.slice(i));
+        const m = /^(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?/.exec(src.slice(i));
         if (!m) throw new Error(`表达式数字解析失败: ${src.slice(i)}`);
         tokens.push({ type: 'num', value: Number(m[0]) });
         i += m[0].length;
@@ -1762,6 +1762,7 @@
     PLAN_NAMES,
     PLAN_MAP,
     CHAR_BASE_STATS,
+    BASE_HIF_ACTIONS,
     SP_DAYS,
     BIZ_DAYS,
     STAT_CAP,

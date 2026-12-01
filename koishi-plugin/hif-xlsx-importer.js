@@ -4,11 +4,16 @@ const fs = require('fs');
 const http = require('http');
 const https = require('https');
 const net = require('net');
+const path = require('path');
 const tls = require('tls');
 const zlib = require('zlib');
 const HifPlanner = require('./hif-planner');
 
 const MAX_XLSX_BYTES = 80 * 1024 * 1024;
+const MAX_TOTAL_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
+const MAX_RANGE_CELLS = 5000;
+const MAX_FORMULA_STEPS = 50000;
+const MAX_FORMULA_DEPTH = 64;
 const DEFAULT_FETCH_TIMEOUT_MS = 20000;
 const MAX_FETCH_BYTES = 20 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
@@ -73,7 +78,8 @@ function sanitizeErrorText(text) {
   return String(text || '')
     .replace(/([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^/\s:@]+):([^/\s@]+)@/g, '$1***:***@')
     .replace(/([?&](?:api[_-]?key|key|token|secret|password|auth)=)[^&\s]+/gi, '$1***')
-    .replace(/(Proxy-Authorization|Authorization)\s*:\s*[^\r\n]+/gi, '$1: ***');
+    .replace(/(Proxy-Authorization|Authorization)\s*:\s*[^\r\n]+/gi, '$1: ***')
+    .replace(/\bhttps?:\/\/[^\s)）\]】"'<>]+/gi, '[URL***]');
 }
 
 // ---------------------------------------------------------------------------
@@ -171,6 +177,8 @@ function readZipEntries(input) {
     });
   }
 
+  let totalUncompressed = 0;
+
   function readEntryBuffer(entryName) {
     const info = entries.get(entryName);
     if (!info) return null;
@@ -185,14 +193,27 @@ function readZipEntries(input) {
     if (dataEnd > buf.length) {
       throw new Error(`损坏的 XLSX 条目数据越界: ${entryName}`);
     }
+    const remainBudget = MAX_TOTAL_UNCOMPRESSED_BYTES - totalUncompressed;
+    if (remainBudget <= 0) {
+      throw new Error(`XLSX 累计解压体积超过上限 (${MAX_TOTAL_UNCOMPRESSED_BYTES} bytes)`);
+    }
     const raw = buf.subarray(dataStart, dataEnd);
+    let out;
     if (info.method === 0) {
-      return raw;
+      if (raw.length > remainBudget) {
+        throw new Error(`XLSX 累计解压体积超过上限 (${MAX_TOTAL_UNCOMPRESSED_BYTES} bytes)`);
+      }
+      out = raw;
+    } else if (info.method === 8) {
+      out = zlib.inflateRawSync(raw, { maxOutputLength: Math.min(MAX_XLSX_BYTES, remainBudget) });
+    } else {
+      throw new Error(`不支持的 ZIP 压缩方式 (${info.method}): ${entryName}`);
     }
-    if (info.method === 8) {
-      return zlib.inflateRawSync(raw, { maxOutputLength: MAX_XLSX_BYTES });
+    totalUncompressed += out.length;
+    if (totalUncompressed > MAX_TOTAL_UNCOMPRESSED_BYTES) {
+      throw new Error(`XLSX 累计解压体积超过上限 (${MAX_TOTAL_UNCOMPRESSED_BYTES} bytes)`);
     }
-    throw new Error(`不支持的 ZIP 压缩方式 (${info.method}): ${entryName}`);
+    return out;
   }
 
   return { entries, readEntryBuffer };
@@ -416,7 +437,18 @@ function parseWorksheetXml(xmlText, sharedStrings) {
   return rows;
 }
 
-function parseXlsxWorkbook(xlsxInput) {
+function normalizeZipSheetTarget(rawTarget) {
+  const raw = String(rawTarget || '').replace(/\\/g, '/').trim();
+  if (!raw) return null;
+  const joined = raw.startsWith('/') ? raw.replace(/^\/+/, '') : `xl/${raw}`;
+  const normalized = path.posix.normalize(joined).replace(/^\/+/, '');
+  if (!normalized || normalized === '..' || normalized.startsWith('../') || !normalized.startsWith('xl/')) {
+    return null;
+  }
+  return normalized;
+}
+
+function parseXlsxWorkbook(xlsxInput, options = {}) {
   const zip = readZipEntries(xlsxInput);
   const wbBuf = zip.readEntryBuffer('xl/workbook.xml');
   const relsBuf = zip.readEntryBuffer('xl/_rels/workbook.xml.rels');
@@ -427,24 +459,40 @@ function parseXlsxWorkbook(xlsxInput) {
   const sharedStrings = ssBuf ? parseSharedStringsXml(ssBuf.toString('utf8')) : [];
   const relMap = parseWorkbookRelsXml(relsBuf.toString('utf8'));
   const sheetDefs = parseWorkbookSheetsXml(wbBuf.toString('utf8'));
+  const allowSet = Array.isArray(options.onlySheets) && options.onlySheets.length
+    ? new Set(options.onlySheets)
+    : null;
 
-  const sheets = new Map();
+  const sheetTargets = new Map();
   for (const def of sheetDefs) {
     const rawTarget = relMap[def.rid];
     if (!rawTarget) continue;
-    let target = rawTarget.replace(/^\/+/, '');
-    if (!target.startsWith('xl/')) {
-      target = `xl/${target}`;
-    }
+    const target = normalizeZipSheetTarget(rawTarget);
+    if (!target) continue;
+    sheetTargets.set(def.name, target);
+  }
+
+  const sheets = new Map();
+  const loadSheet = (name) => {
+    if (sheets.has(name)) return sheets.get(name);
+    const target = sheetTargets.get(name);
+    if (!target) return null;
     const shBuf = zip.readEntryBuffer(target);
-    if (!shBuf) continue;
-    sheets.set(def.name, parseWorksheetXml(shBuf.toString('utf8'), sharedStrings));
+    if (!shBuf) return null;
+    const parsed = parseWorksheetXml(shBuf.toString('utf8'), sharedStrings);
+    sheets.set(name, parsed);
+    return parsed;
+  };
+
+  for (const [name] of sheetTargets.entries()) {
+    if (allowSet && !allowSet.has(name)) continue;
+    loadSheet(name);
   }
 
   return {
     sheets,
     get(sheetName, col, row) {
-      const sh = sheets.get(sheetName);
+      const sh = loadSheet(sheetName);
       if (!sh) return [null, null];
       const rowMap = sh.get(row);
       if (!rowMap) return [null, null];
@@ -626,11 +674,23 @@ function splitSheetRef(raw, currentSheet) {
 }
 
 function expandRange(sheet, rng) {
-  const [start, end] = rng.split(':');
-  const [c1, r1] = parseCellRef(start);
-  const [c2, r2] = parseCellRef(end);
+  const [start, end] = String(rng || '').split(':');
+  const p1 = parseCellRef(start);
+  const p2 = parseCellRef(end);
+  if (!p1 || !p2) {
+    throw new Error(`无效区域引用: ${rng}`);
+  }
+  const [c1, r1] = p1;
+  const [c2, r2] = p2;
   const ci1 = colToIdx(c1);
   const ci2 = colToIdx(c2);
+  if (r2 < r1 || ci2 < ci1) {
+    throw new Error(`区域范围逆序: ${rng}`);
+  }
+  const total = (r2 - r1 + 1) * (ci2 - ci1 + 1);
+  if (total > MAX_RANGE_CELLS) {
+    throw new Error(`公式区域单元格数量超限 (${total} > ${MAX_RANGE_CELLS}): ${rng}`);
+  }
   const cells = [];
   for (let r = r1; r <= r2; r += 1) {
     for (let ci = ci1; ci <= ci2; ci += 1) {
@@ -677,9 +737,17 @@ class FormulaExpander {
     this.wb = wb;
     this.itemOn = itemOn;
     this._visiting = new Set();
+    this._cache = new Map();
+    this._steps = 0;
   }
 
-  expandCell(sheet, col, row, lb, lbCellTarget, curRowNum = 2) {
+  expandCell(sheet, col, row, lb, lbCellTarget, curRowNum = 2, depth = 0) {
+    if (depth > MAX_FORMULA_DEPTH) {
+      throw new Error(`表格公式嵌套深度超限: ${sheet}!${col}${row}`);
+    }
+    if (++this._steps > MAX_FORMULA_STEPS) {
+      throw new Error(`表格公式展开步数超限: ${sheet}!${col}${row}`);
+    }
     if (lbCellTarget && sheet === lbCellTarget[0] && col === lbCellTarget[1] && row === lbCellTarget[2]) {
       return Val.fromConst(lb);
     }
@@ -697,6 +765,12 @@ class FormulaExpander {
       return new Val(`R[${quoteSingleStr(ref)}]`);
     }
 
+    const lbKey = lbCellTarget ? `${lbCellTarget[0]}!${lbCellTarget[1]}${lbCellTarget[2]}=${lb}` : `lb=${lb}`;
+    const cacheKey = `${sheet}!${col}${row}|${lbKey}|r=${curRowNum}`;
+    if (this._cache.has(cacheKey)) {
+      return this._cache.get(cacheKey);
+    }
+
     const [val, formula] = this.wb.get(sheet, col, row);
     if (formula) {
       const cellKey = `${sheet}!${col}${row}:${lb}`;
@@ -707,18 +781,25 @@ class FormulaExpander {
       try {
         const tokens = tokenizeFormula(formula);
         const ast = new ASTParser(tokens).parse();
-        return this.evalAst(ast, sheet, lb, lbCellTarget, curRowNum);
+        const res = this.evalAst(ast, sheet, lb, lbCellTarget, curRowNum, depth + 1);
+        this._cache.set(cacheKey, res);
+        return res;
       } finally {
         this._visiting.delete(cellKey);
       }
     }
-    if (val === null || val === undefined) {
-      return Val.fromConst(0);
-    }
-    return Val.fromConst(val);
+    const res = val === null || val === undefined ? Val.fromConst(0) : Val.fromConst(val);
+    this._cache.set(cacheKey, res);
+    return res;
   }
 
-  evalAst(node, sheet, lb, lbCellTarget, curRowNum) {
+  evalAst(node, sheet, lb, lbCellTarget, curRowNum, depth = 0) {
+    if (depth > MAX_FORMULA_DEPTH) {
+      throw new Error('表格公式 AST 递归深度超限');
+    }
+    if (++this._steps > MAX_FORMULA_STEPS) {
+      throw new Error('表格公式展开步数超限');
+    }
     const kind = node[0];
     if (kind === 'const') {
       return Val.fromConst(node[1]);
@@ -729,11 +810,11 @@ class FormulaExpander {
       if (!parsedRef) {
         throw new Error(`无效单元格引用: ${node[1]}`);
       }
-      return this.expandCell(sh, parsedRef[0], parsedRef[1], lb, lbCellTarget, curRowNum);
+      return this.expandCell(sh, parsedRef[0], parsedRef[1], lb, lbCellTarget, curRowNum, depth + 1);
     }
     if (kind === 'unary') {
       const op = node[1];
-      const inner = this.evalAst(node[2], sheet, lb, lbCellTarget, curRowNum);
+      const inner = this.evalAst(node[2], sheet, lb, lbCellTarget, curRowNum, depth + 1);
       if (inner.isConst) {
         const num = Number(inner.const) || 0;
         return Val.fromConst(op === '-' ? -num : +num);
@@ -742,8 +823,8 @@ class FormulaExpander {
     }
     if (kind === 'bin') {
       const op = node[1];
-      const a = this.evalAst(node[2], sheet, lb, lbCellTarget, curRowNum);
-      const b = this.evalAst(node[3], sheet, lb, lbCellTarget, curRowNum);
+      const a = this.evalAst(node[2], sheet, lb, lbCellTarget, curRowNum, depth + 1);
+      const b = this.evalAst(node[3], sheet, lb, lbCellTarget, curRowNum, depth + 1);
       if (a.isConst && b.isConst) {
         const av = a.const === null || a.const === undefined ? 0 : a.const;
         const bv = b.const === null || b.const === undefined ? 0 : b.const;
@@ -767,8 +848,8 @@ class FormulaExpander {
     }
     if (kind === 'cmp') {
       const op = node[1];
-      const a = this.evalAst(node[2], sheet, lb, lbCellTarget, curRowNum);
-      const b = this.evalAst(node[3], sheet, lb, lbCellTarget, curRowNum);
+      const a = this.evalAst(node[2], sheet, lb, lbCellTarget, curRowNum, depth + 1);
+      const b = this.evalAst(node[3], sheet, lb, lbCellTarget, curRowNum, depth + 1);
       const pyOp = op === '=' ? '==' : op === '<>' ? '!=' : op;
       if (a.isConst && b.isConst) {
         const av = a.const;
@@ -791,44 +872,47 @@ class FormulaExpander {
         return Val.fromConst(curRowNum);
       }
       if (fn === 'INT') {
-        const v = this.evalAst(args[0], sheet, lb, lbCellTarget, curRowNum);
+        const v = this.evalAst(args[0], sheet, lb, lbCellTarget, curRowNum, depth + 1);
         if (v.isConst) {
           return Val.fromConst(Math.floor(Number(v.const) + 1e-9));
         }
         return new Val(`math.floor((${v.expr}) + 1e-9)`);
       }
       if (fn === 'AND') {
-        const vals = args.map((x) => this.evalAst(x, sheet, lb, lbCellTarget, curRowNum));
+        const vals = args.map((x) => this.evalAst(x, sheet, lb, lbCellTarget, curRowNum, depth + 1));
         if (vals.every((x) => x.isConst)) {
           return Val.fromConst(vals.every((x) => Boolean(x.const)));
         }
         return new Val(`(${vals.map((x) => x.expr).join(' and ')})`);
       }
       if (fn === 'OR') {
-        const vals = args.map((x) => this.evalAst(x, sheet, lb, lbCellTarget, curRowNum));
+        const vals = args.map((x) => this.evalAst(x, sheet, lb, lbCellTarget, curRowNum, depth + 1));
         if (vals.every((x) => x.isConst)) {
           return Val.fromConst(vals.some((x) => Boolean(x.const)));
         }
         return new Val(`(${vals.map((x) => x.expr).join(' or ')})`);
       }
       if (fn === 'IF') {
-        const cond = this.evalAst(args[0], sheet, lb, lbCellTarget, curRowNum);
+        const cond = this.evalAst(args[0], sheet, lb, lbCellTarget, curRowNum, depth + 1);
         if (cond.isConst) {
           const branch = cond.const ? args[1] : args.length > 2 ? args[2] : ['const', 0];
-          return this.evalAst(branch, sheet, lb, lbCellTarget, curRowNum);
+          return this.evalAst(branch, sheet, lb, lbCellTarget, curRowNum, depth + 1);
         }
-        const tVal = this.evalAst(args[1], sheet, lb, lbCellTarget, curRowNum);
+        const tVal = this.evalAst(args[1], sheet, lb, lbCellTarget, curRowNum, depth + 1);
         const fVal =
-          args.length > 2 ? this.evalAst(args[2], sheet, lb, lbCellTarget, curRowNum) : Val.fromConst(0);
+          args.length > 2 ? this.evalAst(args[2], sheet, lb, lbCellTarget, curRowNum, depth + 1) : Val.fromConst(0);
         return new Val(`(${tVal.expr} if ${cond.expr} else ${fVal.expr})`);
       }
       if (fn === 'CHOOSE') {
-        const idxV = this.evalAst(args[0], sheet, lb, lbCellTarget, curRowNum);
+        const idxV = this.evalAst(args[0], sheet, lb, lbCellTarget, curRowNum, depth + 1);
         if (!idxV.isConst) {
           throw new Error(`CHOOSE 索引不是常数: ${idxV.expr}`);
         }
         const pos = Math.trunc(Number(idxV.const));
-        return this.evalAst(args[pos], sheet, lb, lbCellTarget, curRowNum);
+        if (!Number.isInteger(pos) || pos < 1 || pos >= args.length) {
+          throw new Error(`CHOOSE 索引越界: ${pos} (可用 1..${args.length - 1})`);
+        }
+        return this.evalAst(args[pos], sheet, lb, lbCellTarget, curRowNum, depth + 1);
       }
       if (fn === 'INDEX') {
         const rngNode = args[0];
@@ -837,13 +921,16 @@ class FormulaExpander {
         }
         const [sh, rng] = splitSheetRef(rngNode[1], sheet);
         const cells = expandRange(sh, rng);
-        const idxV = this.evalAst(args[1], sheet, lb, lbCellTarget, curRowNum);
+        const idxV = this.evalAst(args[1], sheet, lb, lbCellTarget, curRowNum, depth + 1);
         if (!idxV.isConst) {
           throw new Error(`INDEX 索引不是常数: ${idxV.expr}`);
         }
         const pos = Math.trunc(Number(idxV.const)) - 1;
+        if (!Number.isInteger(pos) || pos < 0 || pos >= cells.length) {
+          throw new Error(`INDEX 索引越界: ${pos + 1} (区域共 ${cells.length} 格)`);
+        }
         const [targetSh, tc, tr] = cells[pos];
-        return this.expandCell(targetSh, tc, tr, lb, lbCellTarget, curRowNum);
+        return this.expandCell(targetSh, tc, tr, lb, lbCellTarget, curRowNum, depth + 1);
       }
       throw new Error(`不支持的 Excel 函数: ${fn}`);
     }
@@ -947,8 +1034,9 @@ function fKey(r) {
 }
 
 function extractHifCardsFromXlsx(xlsxInput, supportList, options = {}) {
-  const wb = parseXlsxWorkbook(xlsxInput);
-  for (const requiredSheet of ['第一属性比较', '第二属性比较', '第三属性比较', '持有情况', '路线']) {
+  const requiredSheets = ['第一属性比较', '第二属性比较', '第三属性比较', '持有情况', '路线'];
+  const wb = parseXlsxWorkbook(xlsxInput, { onlySheets: requiredSheets });
+  for (const requiredSheet of requiredSheets) {
     if (!wb.sheets.has(requiredSheet)) {
       throw new Error(`XLSX 缺少必需工作表「${requiredSheet}」`);
     }
@@ -1520,6 +1608,7 @@ function performOnce(targetUrl, options = {}) {
         path: `${urlObj.pathname}${urlObj.search}`,
         method: 'GET',
         headers: { Host: urlObj.host, ...headers },
+        agent: false,
         createConnection: () => tlsSocket,
       };
       dispatchReq(http, reqOpts);

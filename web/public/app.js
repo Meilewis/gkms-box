@@ -39,16 +39,21 @@
       cidolQuery: '',
     },
     shortBusy: false,
+    exportBusy: false,
+    importBusy: false,
+    catalogReady: false,
     hifParams: HifParams.getDefaultParams(),
     hifAttachParamsToCopy: true,
     hifParamImportOpen: false,
     fingerprintDb: null,
     shotBusy: false,
+    shotRunId: 0,
     shotItems: [],
     shotScannedFiles: 0,
     toastTimer: null,
     toastHideTimer: null,
     modalTimers: new Map(),
+    modalRafs: new Map(),
     modalTriggers: new Map(),
   };
 
@@ -60,7 +65,19 @@
     return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
-  function openModal(id, focusTarget) {
+  function findFirstFocusable(container) {
+    const candidates = container.querySelectorAll(
+      'textarea, input:not([type="hidden"]):not([type="file"]), select, button, a[href], [tabindex]:not([tabindex="-1"])'
+    );
+    for (const node of candidates) {
+      if (node.disabled || node.classList.contains('hidden')) continue;
+      if (node.closest('.hidden')) continue;
+      return node;
+    }
+    return container.querySelector('button.modal-close');
+  }
+
+  function openModal(id, focusTarget, triggerEl) {
     const backdrop = el(id);
     if (!backdrop) return;
     const prevTimer = state.modalTimers.get(id);
@@ -68,26 +85,44 @@
       clearTimeout(prevTimer);
       state.modalTimers.delete(id);
     }
-    if (document.activeElement && document.activeElement !== document.body && !backdrop.contains(document.activeElement)) {
-      state.modalTriggers.set(id, document.activeElement);
+    const prevRaf = state.modalRafs.get(id);
+    if (prevRaf) {
+      cancelAnimationFrame(prevRaf);
+      state.modalRafs.delete(id);
+    }
+    const active = triggerEl || document.activeElement;
+    if (active && active !== document.body && !backdrop.contains(active) && !active.closest('.modal-backdrop.is-open')) {
+      state.modalTriggers.set(id, active);
     }
     backdrop.classList.remove('hidden', 'is-closing');
     // 强制重排确保从初始帧平滑过渡
     void backdrop.offsetWidth;
     backdrop.classList.add('is-open');
-    requestAnimationFrame(() => {
-      const target = focusTarget || backdrop.querySelector('textarea, input:not([type="hidden"]), button.modal-close');
+    const rafId = requestAnimationFrame(() => {
+      state.modalRafs.delete(id);
+      if (!backdrop.classList.contains('is-open')) return;
+      const target = focusTarget || findFirstFocusable(backdrop);
       if (target && typeof target.focus === 'function') target.focus();
     });
+    state.modalRafs.set(id, rafId);
   }
 
   function closeModal(id) {
     const backdrop = el(id);
-    if (!backdrop || backdrop.classList.contains('hidden')) return;
+    if (!backdrop || backdrop.classList.contains('hidden') || backdrop.classList.contains('is-closing')) return;
+    if (id === 'screenshotModal') {
+      state.shotRunId += 1;
+      state.shotBusy = false;
+    }
     const prevTimer = state.modalTimers.get(id);
     if (prevTimer) {
       clearTimeout(prevTimer);
       state.modalTimers.delete(id);
+    }
+    const prevRaf = state.modalRafs.get(id);
+    if (prevRaf) {
+      cancelAnimationFrame(prevRaf);
+      state.modalRafs.delete(id);
     }
     const finish = () => {
       backdrop.classList.remove('is-open', 'is-closing');
@@ -95,7 +130,8 @@
       state.modalTimers.delete(id);
       const trigger = state.modalTriggers.get(id);
       state.modalTriggers.delete(id);
-      if (trigger && trigger.isConnected && typeof trigger.focus === 'function') {
+      const hasOtherOpen = document.querySelector('.modal-backdrop.is-open');
+      if (!hasOtherOpen && trigger && trigger.isConnected && typeof trigger.focus === 'function') {
         trigger.focus();
       }
     };
@@ -144,12 +180,23 @@
     }
     const ta = document.createElement('textarea');
     ta.value = text;
+    ta.setAttribute('readonly', '');
     ta.style.position = 'fixed';
+    ta.style.top = '0';
+    ta.style.left = '0';
     ta.style.opacity = '0';
     document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand('copy');
-    document.body.removeChild(ta);
+    let ok = false;
+    try {
+      ta.focus();
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    } finally {
+      if (ta.parentNode) ta.parentNode.removeChild(ta);
+    }
     return ok;
   }
 
@@ -193,7 +240,7 @@
         const parsed = JSON.parse(savedHp);
         if (parsed && typeof parsed === 'object') {
           Object.entries(parsed).forEach(([k, v]) => {
-            const spec = HifParams.PARAM_SPECS[k];
+            const spec = hasOwn(HifParams.PARAM_SPECS, k) ? HifParams.PARAM_SPECS[k] : null;
             if (!spec || spec.locked) return;
             const norm = HifParams.normalizeValue(spec, v);
             if (norm.ok) defaults[k] = norm.value;
@@ -206,12 +253,12 @@
           const parsed = JSON.parse(legacyHp);
           if (parsed && typeof parsed === 'object') {
             Object.entries(parsed).forEach(([k, v]) => {
-              const spec = HifParams.PARAM_SPECS[k];
+              const spec = hasOwn(HifParams.PARAM_SPECS, k) ? HifParams.PARAM_SPECS[k] : null;
               if (!spec || spec.locked) return;
               const norm = HifParams.normalizeValue(spec, v);
               if (!norm.ok) return;
-              // 兼容历史旧版全量持久化：旧默认 mf3=120 视为未修改，自动迁移为新默认 80
-              if (k === 'mf3' && norm.value === 120) return;
+              // 兼容历史旧版全量持久化：旧默认 mf3=120 / B39=0 / B40=20 视为未修改，自动迁移为新默认
+              if ((k === 'mf3' && norm.value === 120) || (k === 'B39' && norm.value === 0) || (k === 'B40' && norm.value === 20)) return;
               defaults[k] = norm.value;
             });
             state.hifParams = defaults;
@@ -373,16 +420,23 @@
 
     if (state.activeTab === 'hifParams') {
       el('btnExportCurrentImg').disabled = true;
-      el('btnExportCurrentLabel').textContent = '参数页无需导出图';
+      if (!state.exportBusy && el('btnExportCurrentLabel')) {
+        el('btnExportCurrentLabel').textContent = '参数页无需导出图';
+      }
       el('btnResetCurrent').textContent = '恢复默认参数';
     } else {
       const curCount = state.activeTab === 'support' ? supCount : cidCount;
-      el('btnExportCurrentImg').disabled = curCount === 0;
-      el('btnExportCurrentLabel').textContent =
-        state.activeTab === 'support' ? '生成 S卡汇总长图' : '生成 P卡汇总长图';
+      el('btnExportCurrentImg').disabled = state.exportBusy || curCount === 0;
+      if (!state.exportBusy && el('btnExportCurrentLabel')) {
+        el('btnExportCurrentLabel').textContent =
+          state.activeTab === 'support' ? '生成 S卡汇总长图' : '生成 P卡汇总长图';
+      }
       el('btnResetCurrent').textContent = '清空当前页';
     }
-    el('btnExportAllImg').disabled = supCount === 0 && cidCount === 0;
+    el('btnExportAllImg').disabled = state.exportBusy || (supCount === 0 && cidCount === 0);
+    if (!state.exportBusy && el('btnExportAllLabel')) {
+      el('btnExportAllLabel').textContent = '导出 S+P 总览图';
+    }
     el('btnShortCode').disabled = state.shortBusy || (!supCode && !cidCode);
     if (el('btnCopyAllMaxSupport')) {
       el('btnCopyAllMaxSupport').disabled = state.supportCatalog.length === 0;
@@ -942,7 +996,7 @@
           const btnLabel = paramsCode ? '📋 复制配卡指令 (含参数)' : '📋 复制配卡指令';
 
           return `
-            <div class="c-card ${owned ? 'is-owned' : 'is-unowned'}" data-c-card="${escapeHtml(s.key)}">
+            <div class="c-card ${owned ? 'is-owned' : 'is-unowned'}" data-c-card="${escapeHtml(s.key)}" tabindex="0" role="button" aria-pressed="${owned ? 'true' : 'false'}">
               <div class="c-card-media">
                 ${mediaHtml}
                 <div class="card-badges-top">
@@ -992,8 +1046,7 @@
       });
 
       grid.querySelectorAll('[data-c-card]').forEach((cardEl) => {
-        cardEl.addEventListener('click', (e) => {
-          if (e.target && e.target.closest('[data-copy-hif]')) return;
+        const toggleCidol = () => {
           const key = cardEl.getAttribute('data-c-card');
           if (state.cidolOwned[key]) delete state.cidolOwned[key];
           else state.cidolOwned[key] = true;
@@ -1001,6 +1054,17 @@
           renderHeaderActions();
           renderStatsPanel();
           renderCardGrid();
+        };
+        cardEl.addEventListener('click', (e) => {
+          if (e.target && e.target.closest('[data-copy-hif]')) return;
+          toggleCidol();
+        });
+        cardEl.addEventListener('keydown', (e) => {
+          if (e.target && e.target.closest('[data-copy-hif]')) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            toggleCidol();
+          }
         });
       });
     } else {
@@ -1089,7 +1153,7 @@
       ).join('');
 
       const applyParamChange = (key, rawVal, syncInput) => {
-        const spec = HifParams.PARAM_SPECS[key];
+        const spec = hasOwn(HifParams.PARAM_SPECS, key) ? HifParams.PARAM_SPECS[key] : null;
         if (!spec || spec.locked) return;
         const norm = HifParams.normalizeValue(spec, rawVal);
         const itemEl = grid.querySelector(`[data-hp-item="${key}"]`);
@@ -1129,7 +1193,7 @@
       grid.querySelectorAll('[data-hp-step]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const key = btn.getAttribute('data-hp-key');
-          const spec = HifParams.PARAM_SPECS[key];
+          const spec = hasOwn(HifParams.PARAM_SPECS, key) ? HifParams.PARAM_SPECS[key] : null;
           if (!spec || spec.locked) return;
           const dir = Number(btn.getAttribute('data-hp-step'));
           const cur = Number(state.hifParams[key]);
@@ -1192,14 +1256,20 @@
         throw new Error(data.message || `请求失败 (${res.status})`);
       }
 
-      const code = data.code;
+      const code = typeof data.code === 'string' ? data.code.trim().toLowerCase() : '';
+      if (!Codec.SHORT_CODE_RE.test(code)) {
+        throw new Error('短码服务返回格式异常，请稍后重试或改用 Base64 长码。');
+      }
       const botCmd = `@机器人 绑定box ${code}`;
       el('shortCodeValue').textContent = code;
       el('botCmdPreview').textContent = botCmd;
       el('shortCodeBanner').classList.remove('hidden');
 
-      await copyClipboard(code);
-      showToast(`短码 ${code} 已生成并复制到剪贴板！`, 3400);
+      const copied = await copyClipboard(code);
+      showToast(
+        copied ? `短码 ${code} 已生成并复制到剪贴板！` : `短码 ${code} 已生成，请点击下方复制指令或手动复制`,
+        3400
+      );
     } catch (err) {
       alert(err && err.message ? err.message : String(err));
     } finally {
@@ -1210,14 +1280,24 @@
   }
 
   async function handleImport() {
+    if (!state.catalogReady) {
+      showToast('卡池目录尚未加载完成，请稍后再试');
+      return;
+    }
+    if (state.importBusy) return;
     const raw = el('importTextarea').value.trim();
     const errEl = el('importError');
+    const confirmBtn = el('btnConfirmImport');
     errEl.classList.add('hidden');
     if (!raw) {
       errEl.textContent = '请先粘贴代码或短码';
       errEl.classList.remove('hidden');
       return;
     }
+
+    state.importBusy = true;
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = '正在解析...';
 
     try {
       const detected = Codec.detectCodePayload(raw, state.supportByKey, state.cidolByKey);
@@ -1226,6 +1306,9 @@
         const payload = await res.json().catch(() => ({}));
         if (!res.ok) {
           throw new Error(payload.message || `短码读取失败 (${res.status})`);
+        }
+        if (el('importModal').classList.contains('hidden')) {
+          return;
         }
 
         const decSup = payload.box
@@ -1298,10 +1381,16 @@
     } catch (err) {
       errEl.textContent = err && err.message ? err.message : String(err);
       errEl.classList.remove('hidden');
+    } finally {
+      state.importBusy = false;
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = '解析并导入';
     }
   }
 
   function resetScreenshotModalState() {
+    state.shotRunId += 1;
+    state.shotBusy = false;
     state.shotItems = [];
     state.shotScannedFiles = 0;
     el('shotFileInput').value = '';
@@ -1374,7 +1463,14 @@
         const cardName = card ? card.name : item.key;
         const rarityTag = card ? (card.rarity === '3' ? 'SSR' : 'SR') : '';
         const attrTag = card ? card.attr.toUpperCase() : '';
-        const imgSrc = card ? `./assets/cards/s_card-${card.rarity}-${card.number}.webp` : '';
+        const hasThumbImg = Boolean(card && state.manifestCardSet.has(card.key));
+        const imgSrc = hasThumbImg ? `./${card.image}` : '';
+        const thumbHtml = hasThumbImg
+          ? `<img class="shot-thumb" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(cardName)}" loading="lazy">`
+          : `<div class="shot-thumb vector-card-art plan-${escapeHtml((card && card.plan) || 'Common')}">
+               <div class="vector-stripe"></div>
+               <div class="vector-card-title">${escapeHtml(cardName)}</div>
+             </div>`;
         const pctSim = Math.round((item.rawSim || 0) * 100);
         const pillClass = item.needsReview ? 'warn' : 'ok';
         const pillLabel = item.conflict
@@ -1409,7 +1505,7 @@
               </label>
               <span class="shot-conf-pill ${pillClass}">${escapeHtml(pillLabel)}</span>
             </div>
-            ${imgSrc ? `<img class="shot-thumb" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(cardName)}" loading="lazy">` : ''}
+            ${thumbHtml}
             <div class="shot-card-name" title="${escapeHtml(cardName)}">${escapeHtml(cardName)}</div>
             <div class="shot-lv-row">${lvBtns}</div>
             ${candOptions ? `<select class="shot-cand-select" data-shot-cand="${idx}" title="识别偏差时可点此切换候选卡">${candOptions}</select>` : ''}
@@ -1455,10 +1551,23 @@
         const idx = Number(sel.getAttribute('data-shot-cand'));
         const item = state.shotItems[idx];
         if (!item) return;
-        item.key = sel.value;
-        item.needsReview = false;
-        item.conflict = false;
-        item.enabled = true;
+        const nextKey = sel.value;
+        const dupIdx = state.shotItems.findIndex((other, i) => i !== idx && other.key === nextKey);
+        if (dupIdx >= 0) {
+          // 候选切换与已有项重名时合并去重，保留当前选中的突破数并提示
+          state.shotItems[dupIdx].breakLevel = item.breakLevel;
+          state.shotItems[dupIdx].enabled = true;
+          state.shotItems[dupIdx].needsReview = false;
+          state.shotItems[dupIdx].conflict = false;
+          state.shotItems.splice(idx, 1);
+          const dupCard = state.supportByKey[nextKey];
+          showToast(`列表中已存在「${dupCard ? dupCard.name : nextKey}」，已合并为同一条目`, 2800);
+        } else {
+          item.key = nextKey;
+          item.needsReview = false;
+          item.conflict = false;
+          item.enabled = true;
+        }
         const scrollTop = el('screenshotModal').querySelector('.modal-body').scrollTop;
         renderShotResults();
         el('screenshotModal').querySelector('.modal-body').scrollTop = scrollTop;
@@ -1469,9 +1578,14 @@
   }
 
   async function processShotFiles(fileList) {
+    if (!state.catalogReady) {
+      showToast('卡池目录尚未加载完成，请稍后再试');
+      return;
+    }
     const files = Array.from(fileList || []).filter((f) => f && (!f.type || /^image\//i.test(f.type)));
     if (!files.length || state.shotBusy) return;
 
+    const runId = ++state.shotRunId;
     const progressEl = el('shotProgress');
     const errEl = el('shotError');
     state.shotBusy = true;
@@ -1482,18 +1596,22 @@
 
     try {
       const db = await ensureFingerprintDb();
+      if (runId !== state.shotRunId) return;
       const allDetections = [];
       const fileStatuses = [];
       let validFiles = 0;
 
       for (let i = 0; i < files.length; i += 1) {
+        if (runId !== state.shotRunId) return;
         const file = files[i];
         progressEl.textContent = `正在本地识别第 ${i + 1} / ${files.length} 张截图（长图自动分带扫描）：${file.name}...`;
         await new Promise((r) => setTimeout(r, 16));
+        if (runId !== state.shotRunId) return;
         try {
           const img = await loadImageFile(file);
+          if (runId !== state.shotRunId) return;
           const res = ScreenshotImporter.scanImageElement(img, db, state.supportByKey, {
-            sourceName: file.name,
+            sourceName: `${i}:${file.name}`,
           });
           if (res.detections.length > 0) {
             validFiles += 1;
@@ -1508,6 +1626,7 @@
         }
       }
 
+      if (runId !== state.shotRunId) return;
       if (allDetections.length === 0) {
         throw new Error(
           `未能从所选图片中检测到「支援卡一览」的 3 列卡池网格。请使用竖屏手机截取的「支援卡一览」界面（支持长图与分段截图，暂不支持横屏、iPad、深色界面或 P 卡截图）。文件状态：${fileStatuses.join('；')}`
@@ -1525,12 +1644,16 @@
         `识别完成：共读取 ${files.length} 张图片（${validFiles} 张有效命中），累计扫描 ${merged.totalScannedCards} 格，去重后得到 ${merged.uniqueCount} 张支援卡。明细：${fileStatuses.join('；')}`;
       renderShotResults();
     } catch (err) {
+      if (runId !== state.shotRunId) return;
       errEl.textContent = err && err.message ? err.message : String(err);
       errEl.classList.remove('hidden');
       progressEl.classList.add('hidden');
     } finally {
-      state.shotBusy = false;
-      updateShotConfirmButton();
+      if (runId === state.shotRunId) {
+        state.shotBusy = false;
+        el('shotFileInput').value = '';
+        updateShotConfirmButton();
+      }
     }
   }
 
@@ -1555,10 +1678,13 @@
   }
 
   async function handleExportImage(mode) {
+    if (state.exportBusy) return;
+    if (mode !== 'support' && mode !== 'cidol' && mode !== 'all') return;
     const btn = mode === 'all' ? el('btnExportAllImg') : el('btnExportCurrentImg');
-    const oldHtml = btn.innerHTML;
-    btn.disabled = true;
-    btn.textContent = '正在生成长图...';
+    const labelEl = mode === 'all' ? el('btnExportAllLabel') : el('btnExportCurrentLabel');
+    state.exportBusy = true;
+    if (labelEl) labelEl.textContent = '正在生成长图...';
+    renderHeaderActions();
 
     try {
       const allOwnedSupport = state.supportCatalog.filter((c) => hasOwn(state.supportOwned, c.key));
@@ -1614,14 +1740,18 @@
         summary,
       });
 
+      if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) {
+        throw new Error('图片生成结果异常，请稍后重试。');
+      }
+
       el('generatedPreviewImg').src = dataUrl;
       el('btnDownloadImage').href = dataUrl;
       el('btnDownloadImage').download = `gkms_box_${mode}_${Date.now()}.jpg`;
-      openModal('imageModal');
+      openModal('imageModal', null, btn);
     } catch (err) {
       alert(err && err.message ? err.message : String(err));
     } finally {
-      btn.innerHTML = oldHtml;
+      state.exportBusy = false;
       renderHeaderActions();
     }
   }
@@ -1634,25 +1764,30 @@
       });
     });
 
-    el('chipCopySupport').addEventListener('click', async () => {
-      const code = getSupportExportString();
-      if (!code) return showToast('请先至少勾选 1 张支援卡');
-      await copyClipboard(code);
-      showToast('已复制支援卡 Base64 代码');
-    });
-
-    el('chipCopyCidol').addEventListener('click', async () => {
-      const code = getCidolExportString();
-      if (!code) return showToast('请先至少勾选 1 张角色卡');
-      await copyClipboard(code);
-      showToast('已复制角色皮肤 Base64 代码');
-    });
+    const bindCopyChip = (id, getCode, emptyMsg, okMsg) => {
+      const node = el(id);
+      const trigger = async () => {
+        const code = getCode();
+        if (!code) return showToast(emptyMsg);
+        const ok = await copyClipboard(code);
+        showToast(ok ? okMsg : '复制失败，请检查浏览器剪贴板权限', ok ? 2600 : 3400);
+      };
+      node.addEventListener('click', trigger);
+      node.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          trigger();
+        }
+      });
+    };
+    bindCopyChip('chipCopySupport', getSupportExportString, '请先至少勾选 1 张支援卡', '已复制支援卡 Base64 代码');
+    bindCopyChip('chipCopyCidol', getCidolExportString, '请先至少勾选 1 张角色卡', '已复制角色皮肤 Base64 代码');
 
     el('btnCopyBotCmd').addEventListener('click', async () => {
       const cmd = el('botCmdPreview').textContent;
       if (cmd) {
-        await copyClipboard(cmd);
-        showToast('已复制 QQ 机器人绑定指令');
+        const ok = await copyClipboard(cmd);
+        showToast(ok ? '已复制 QQ 机器人绑定指令' : `复制失败，请手动复制：${cmd}`, ok ? 2600 : 3600);
       }
     });
 
@@ -1661,6 +1796,7 @@
     el('btnExportAllImg').addEventListener('click', () => handleExportImage('all'));
 
     el('btnOpenImport').addEventListener('click', () => {
+      if (!state.catalogReady) return showToast('卡池目录尚未加载完成，请稍后再试');
       el('importError').classList.add('hidden');
       el('importTextarea').value = '';
       openModal('importModal', el('importTextarea'));
@@ -1684,6 +1820,7 @@
     }
 
     el('btnOpenScreenshotImport').addEventListener('click', () => {
+      if (!state.catalogReady) return showToast('卡池目录尚未加载完成，请稍后再试');
       resetScreenshotModalState();
       openModal('screenshotModal');
     });
@@ -1718,12 +1855,14 @@
 
     el('btnResetCurrent').addEventListener('click', () => {
       if (state.activeTab === 'support') {
+        if (!state.catalogReady) return showToast('卡池目录尚未加载完成，无法清空');
         if (!confirm('确定要清空当前所有已勾选的支援卡吗？')) return;
         state.supportOwned = {};
         saveSupportState();
         renderAll();
         showToast('当前页数据已清空');
       } else if (state.activeTab === 'cidol') {
+        if (!state.catalogReady) return showToast('卡池目录尚未加载完成，无法清空');
         if (!confirm('确定要清空当前所有已勾选的角色与皮肤吗？')) return;
         state.cidolOwned = {};
         saveCidolState();
@@ -1749,7 +1888,7 @@
     });
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
-      const openBackdrops = Array.from(document.querySelectorAll('.modal-backdrop.is-open'));
+      const openBackdrops = Array.from(document.querySelectorAll('.modal-backdrop.is-open:not(.is-closing)'));
       if (openBackdrops.length) {
         e.preventDefault();
         closeModal(openBackdrops[openBackdrops.length - 1].id);
@@ -1758,12 +1897,17 @@
   }
 
   async function fetchJsonSafe(path, fallback) {
-    const res = await fetch(path);
-    if (!res.ok) {
+    try {
+      const res = await fetch(path);
+      if (!res.ok) {
+        if (fallback !== undefined) return fallback;
+        throw new Error(`${path} HTTP ${res.status}`);
+      }
+      return await res.json();
+    } catch (err) {
       if (fallback !== undefined) return fallback;
-      throw new Error(`${path} HTTP ${res.status}`);
+      throw err;
     }
-    return res.json();
   }
 
   async function init() {
@@ -1799,6 +1943,7 @@
       }
 
       loadLocalState();
+      state.catalogReady = true;
       renderAll();
     } catch (err) {
       el('metaSummary').textContent = '目录加载失败';

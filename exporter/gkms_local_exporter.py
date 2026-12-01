@@ -211,7 +211,10 @@ def save_game_dir(game_dir: Path) -> None:
 
 def is_admin() -> bool:
     try:
-        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+        shell32.IsUserAnAdmin.argtypes = []
+        shell32.IsUserAnAdmin.restype = wintypes.BOOL
+        return bool(shell32.IsUserAnAdmin())
     except Exception:
         return False
 
@@ -219,6 +222,7 @@ def is_admin() -> bool:
 def list_gakumas_pids() -> list[int]:
     """枚举当前运行中的 gakumas.exe PID。"""
     TH32CS_SNAPPROCESS = 0x00000002
+    INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
 
     class PROCESSENTRY32W(ctypes.Structure):
         _fields_ = [
@@ -235,8 +239,17 @@ def list_gakumas_pids() -> list[int]:
         ]
 
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    kernel32.Process32FirstW.restype = wintypes.BOOL
+    kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    kernel32.Process32NextW.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
     snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
-    if snap == wintypes.HANDLE(-1).value:
+    if snap in (None, 0, INVALID_HANDLE_VALUE):
         return []
     pids: list[int] = []
     try:
@@ -260,6 +273,15 @@ def kill_game(timeout_ms: int = 8000) -> int:
     PROCESS_TERMINATE = 0x0001
     SYNCHRONIZE = 0x00100000
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel32.TerminateProcess.restype = wintypes.BOOL
+    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
     handles = []
     killed = 0
     for pid in pids:
@@ -287,9 +309,10 @@ def _dmm_launch_info() -> tuple[str, str]:
                 cfg = json.loads(cnf.read_text("utf-8", errors="ignore"))
                 for item in cfg.get("contents") or []:
                     if item.get("productId") == "gakumas":
-                        gt = str(item.get("gameType") or "GCL").upper()
-                        pid = str(item.get("productId") or "gakumas")
-                        return gt, pid
+                        gt = str(item.get("gameType") or "GCL").strip().upper()
+                        pid = str(item.get("productId") or "gakumas").strip()
+                        if re.fullmatch(r"[A-Z0-9_-]{1,32}", gt) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", pid):
+                            return gt, pid
             except Exception:
                 pass
     return "GCL", "gakumas"
@@ -308,9 +331,10 @@ def launch_game() -> None:
     player = next((p for p in DMM_PLAYER_CANDIDATES if p.is_file()), None)
     if player is None:
         raise RuntimeError("无法通过 dmmgameplayer:// 协议启动，也未找到 DMMGamePlayer.exe，请先手动从 DMM 启动一次游戏。")
-    rc = subprocess.run([str(player), uri], check=False).returncode
-    if rc != 0:
-        raise RuntimeError(f"DMM Game Player 启动失败（返回码 {rc}），请手动打开 DMM 后重试。")
+    try:
+        subprocess.Popen([str(player), uri])
+    except OSError as exc:
+        raise RuntimeError(f"无法启动 DMM Game Player（{exc}），请手动打开 DMM 后重试。") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -328,16 +352,17 @@ def plant_session_files(game_dir: Path) -> list[str]:
     if manifest_path.is_file():
         try:
             loaded = json.loads(manifest_path.read_text("utf-8"))
-            if isinstance(loaded, dict) and isinstance(loaded.get("files"), dict):
-                manifest = loaded
-        except Exception:
-            pass
+        except Exception as exc:
+            raise RuntimeError(f"检测到损坏的备份清单 {manifest_path}，请先手动检查 {backup_root} 后再试。") from exc
+        if not isinstance(loaded, dict) or not isinstance(loaded.get("files"), dict):
+            raise RuntimeError(f"备份清单格式异常：{manifest_path}，请先手动检查 {backup_root}。")
+        manifest = loaded
 
     notes: list[str] = []
     for rel in SESSION_REL_PATHS:
         src = find_bundled_resource(f"game_env/{rel}")
         if src is None or not src.is_file():
-            continue
+            raise FileNotFoundError(f"缺少随包代理组件 game_env/{rel}，无法部署导出环境。")
         dst = game_dir / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
 
@@ -386,9 +411,13 @@ def restore_session_files(game_dir: Path) -> bool:
     try:
         manifest = json.loads(manifest_path.read_text("utf-8"))
     except Exception:
-        manifest = {"files": {}}
+        # 清单损坏时绝不删除备份目录，保留现场供人工核查
+        return True
 
-    files_meta: dict = manifest.get("files") or {}
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict):
+        return True
+
+    files_meta: dict = manifest["files"]
     remaining: dict = {}
     for rel, meta in files_meta.items():
         dst = game_dir / rel
@@ -449,12 +478,38 @@ def _pipe_security_attributes():
     sa.nLength = ctypes.sizeof(SECURITY_ATTRIBUTES)
     sa.lpSecurityDescriptor = sd.value
     sa.bInheritHandle = False
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
     return sa, sd, kernel32.LocalFree
 
 
 def listen_pipe_once(stop_event: threading.Event, on_payload, on_log) -> None:
     """等待一次来自游戏 DLL 的命名管道连接并读取完整 JSON。"""
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateNamedPipeW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+    ]
+    kernel32.CreateNamedPipeW.restype = wintypes.HANDLE
+    kernel32.ConnectNamedPipe.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+    kernel32.ConnectNamedPipe.restype = wintypes.BOOL
+    kernel32.ReadFile.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.c_void_p,
+    ]
+    kernel32.ReadFile.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
     PIPE_ACCESS_INBOUND = 0x00000001
     FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000
     PIPE_TYPE_BYTE = 0x00000000
@@ -476,7 +531,7 @@ def listen_pipe_once(stop_event: threading.Event, on_payload, on_log) -> None:
             0,
             ctypes.byref(sa),
         )
-        if pipe == INVALID_HANDLE_VALUE:
+        if pipe in (None, 0, INVALID_HANDLE_VALUE):
             raise ctypes.WinError(ctypes.get_last_error())
     finally:
         if sd.value:
@@ -517,7 +572,7 @@ def listen_pipe_once(stop_event: threading.Event, on_payload, on_log) -> None:
         payload = json.loads(raw_text)
         on_payload(payload)
     finally:
-        if pipe != INVALID_HANDLE_VALUE:
+        if pipe not in (None, 0, INVALID_HANDLE_VALUE):
             kernel32.CloseHandle(pipe)
 
 
@@ -529,9 +584,22 @@ def listen_pipe_once(stop_event: threading.Event, on_payload, on_log) -> None:
 def get_dpi_scale() -> float:
     """获取当前系统 DPI 缩放比（96dpi=1.0）。"""
     try:
-        dc = ctypes.windll.user32.GetDC(0)
-        dpi = ctypes.windll.gdi32.GetDeviceCaps(dc, 88)  # LOGPIXELSX
-        ctypes.windll.user32.ReleaseDC(0, dc)
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+        user32.GetDC.argtypes = [wintypes.HWND]
+        user32.GetDC.restype = wintypes.HDC
+        gdi32.GetDeviceCaps.argtypes = [wintypes.HDC, ctypes.c_int]
+        gdi32.GetDeviceCaps.restype = ctypes.c_int
+        user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+        user32.ReleaseDC.restype = ctypes.c_int
+
+        dc = user32.GetDC(None)
+        if not dc:
+            return 1.0
+        try:
+            dpi = gdi32.GetDeviceCaps(dc, 88)  # LOGPIXELSX
+        finally:
+            user32.ReleaseDC(None, dc)
         if dpi > 0:
             return max(1.0, min(2.5, float(dpi) / 96.0))
     except Exception:
@@ -541,10 +609,16 @@ def get_dpi_scale() -> float:
 
 def enable_dpi_awareness() -> float:
     try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        shcore = ctypes.WinDLL("shcore", use_last_error=True)
+        shcore.SetProcessDpiAwareness.argtypes = [ctypes.c_int]
+        shcore.SetProcessDpiAwareness.restype = ctypes.c_long
+        shcore.SetProcessDpiAwareness(2)
     except Exception:
         try:
-            ctypes.windll.user32.SetProcessDPIAware()
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            user32.SetProcessDPIAware.argtypes = []
+            user32.SetProcessDPIAware.restype = wintypes.BOOL
+            user32.SetProcessDPIAware()
         except Exception:
             pass
     return get_dpi_scale()
@@ -752,7 +826,10 @@ def request_short_code(endpoint: str, support_code: str, cidol_code: str) -> str
     })
     try:
         with build_opener(NoRedirect()).open(request, timeout=12) as response:
-            payload = json.loads(response.read(4097))
+            raw = response.read(4097)
+            if len(raw) > 4096:
+                raise ValueError("短码服务返回的内容过大。")
+            payload = json.loads(raw)
     except HTTPError as error:
         if error.code == 429:
             raise ValueError("生成短码过于频繁，请稍后再试。") from error
@@ -936,8 +1013,9 @@ class ExporterApp(tk.Tk):
             save_game_dir(Path(chosen))
 
     def _start_export(self) -> None:
-        gdir = Path(self.game_dir_var.get().strip())
-        if not (gdir / "gakumas.exe").is_file():
+        raw_dir = self.game_dir_var.get().strip()
+        gdir = Path(raw_dir) if raw_dir else None
+        if gdir is None or not (gdir / "gakumas.exe").is_file():
             messagebox.showerror("目录无效", "请选择包含 gakumas.exe 的游戏目录。")
             return
         save_game_dir(gdir)
@@ -1011,6 +1089,8 @@ class ExporterApp(tk.Tk):
                 code = request_short_code(endpoint, *snapshot)
             except ValueError as exc:
                 self.after(0, self._finish_short_code, snapshot, "", str(exc))
+            except Exception as exc:
+                self.after(0, self._finish_short_code, snapshot, "", f"生成短码时发生异常：{exc}")
             else:
                 self.after(0, self._finish_short_code, snapshot, code, "")
 
@@ -1070,7 +1150,10 @@ class ExporterApp(tk.Tk):
 
     def _restore_only(self) -> None:
         self.stop_event.set()
-        gdir = Path(self.game_dir_var.get().strip())
+        raw_dir = self.game_dir_var.get().strip()
+        if not raw_dir:
+            return
+        gdir = Path(raw_dir)
         if not gdir.is_dir():
             return
         if list_gakumas_pids():
@@ -1080,17 +1163,19 @@ class ExporterApp(tk.Tk):
                 return
         busy = restore_session_files(gdir)
         if busy:
-            messagebox.showwarning("部分文件仍被占用", "请确认游戏完全退出后再点一次还原。")
+            messagebox.showwarning("部分文件仍被占用", "部分文件仍被占用或备份清单异常，请确认游戏完全退出并核查备份目录。")
         else:
             self.status_var.set("已还原游戏目录原文件")
             self.log("已还原游戏目录原有文件并清理临时备份。")
 
     def _on_close(self) -> None:
         self.stop_event.set()
-        gdir = Path(self.game_dir_var.get().strip())
-        if gdir.is_dir() and (gdir / BACKUP_DIR_NAME).exists():
-            if not list_gakumas_pids():
-                restore_session_files(gdir)
+        raw_dir = self.game_dir_var.get().strip()
+        if raw_dir:
+            gdir = Path(raw_dir)
+            if gdir.is_dir() and (gdir / BACKUP_DIR_NAME).exists():
+                if not list_gakumas_pids():
+                    restore_session_files(gdir)
         self.destroy()
 
 

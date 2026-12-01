@@ -35,7 +35,8 @@ self.onmessage = async ({ data }) => {
       return;
     }
 
-    const { loadout, linkLoadouts, customStage, runs = 500, seed = 56003, detailed = true } = data;
+    const { loadout, linkLoadouts, customStage, runs: rawRuns = 500, seed = 56003, detailed = true } = data;
+    const runs = Math.max(1, Math.min(10000, Math.round(Number(rawRuns) || 500)));
     const stage = Core.getStage(loadout.stageId, customStage || loadout.customStage);
     const config = buildConfig(stage, loadout);
     const linkConfigs = stage.type === 'linkContest' && Array.isArray(linkLoadouts)
@@ -103,6 +104,10 @@ self.onmessage = async ({ data }) => {
     }
     self.postMessage(payload);
   } catch (error) {
-    self.postMessage({ error: error?.message || String(error) });
+    self.postMessage({
+      type: data?.type,
+      requestId: data?.requestId,
+      error: error?.message || String(error),
+    });
   }
 };

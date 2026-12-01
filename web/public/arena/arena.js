@@ -1,5 +1,5 @@
 import * as Core from './core.bundle.js?v=20261130-v3';
-import { previewStages, stageEnvironments } from './stage-environments.js?v=20261201-v7';
+import { previewStages, stageEnvironments } from './stage-environments.js?v=20261201-v8';
 import {
   ASSET_VER,
   INDICATION_ZH,
@@ -15,9 +15,9 @@ import {
   iconImg,
   normalizeCustObject,
   pctFmt,
-} from './arena-i18n.js?v=20261201-v7';
-import { createModals } from './arena-modals.js?v=20261201-v7';
-import { createResultsView } from './arena-results.js?v=20261201-v7';
+} from './arena-i18n.js?v=20261201-v8';
+import { createModals } from './arena-modals.js?v=20261201-v8';
+import { createResultsView } from './arena-results.js?v=20261201-v8';
 
 const $ = (id) => document.getElementById(id);
 const {
@@ -39,10 +39,36 @@ const {
   getIndications,
   getStage,
   loadoutFromSearchParams,
+  loadoutsFromSearchParams,
   produceExamIdOf,
   synchronizeLinkLoadouts,
   getSimulatorUrl,
 } = Core;
+
+function safeClone(val) {
+  if (val == null || typeof val !== 'object') return val;
+  if (typeof structuredClone === 'function') {
+    try { return structuredClone(val); } catch {}
+  }
+  return JSON.parse(JSON.stringify(val));
+}
+
+function clampSupportBonus(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0.1;
+  const clamped = Math.max(0, Math.min(2, n));
+  return Math.round(clamped * 1000) / 1000 || 0;
+}
+
+function isValidCustomStageObj(cs) {
+  if (!cs || typeof cs !== 'object') return false;
+  const tc = cs.turnCounts;
+  const cr = cs.criteria;
+  if (!tc || typeof tc !== 'object' || !cr || typeof cr !== 'object') return false;
+  const totalTurns = (Number(tc.vocal) || 0) + (Number(tc.dance) || 0) + (Number(tc.visual) || 0);
+  const totalCrit = (Number(cr.vocal) || 0) + (Number(cr.dance) || 0) + (Number(cr.visual) || 0);
+  return totalTurns > 0 && totalCrit > 0;
+}
 
 const LINK_PHASES = ['OP', 'MID', 'ED'];
 const TURN_CYCLE = ['vocal', 'dance', 'visual'];
@@ -160,34 +186,80 @@ function syncLinkState() {
     return;
   }
   const phaseCount = Math.max(1, stage.linkTurnCounts?.length || 3);
+  linkIndex = Math.max(0, Math.min(Number(linkIndex) || 0, phaseCount - 1));
   const cur = buildLoadoutObj();
   linkLoadouts = synchronizeLinkLoadouts(linkLoadouts || [cur], cur, linkIndex, phaseCount);
   if (linkIndex >= phaseCount) linkIndex = phaseCount - 1;
 }
 
 function applyLoadoutObj(ld, keepLink = false) {
+  const src = ld && typeof ld === 'object' ? ld : {};
   previewStage = null;
-  stageId = ld.stageId || defaultStageId;
-  customStage = ld.stageId === 'custom'
-    ? (ld.customStage || null)
-    : produceExamIdOf(ld.stageId) && ld.customStage?.turnTypes
-      ? { turnTypes: [...ld.customStage.turnTypes] }
-      : null;
-  enterPercents = Boolean(ld.enterPercents);
-  supportBonus = Number.isFinite(ld.supportBonus) ? ld.supportBonus : 0.1;
-  params = Array.isArray(ld.params) && ld.params.length === 4 ? ld.params.map(Number) : [2700, 800, 2000, 50];
-  pItemIds = Array.isArray(ld.pItemIds) && ld.pItemIds.length >= 4
-    ? ld.pItemIds.map((x) => Number(x) || 0)
-    : Array.from({ length: 4 }, (_, i) => Number(ld.pItemIds?.[i]) || 0);
-  pDrinkIds = Array.from({ length: 3 }, (_, i) => Number(ld.pDrinkIds?.[i]) || 0);
-  pDrinkTurns = Array.from({ length: 3 }, (_, i) => Number(ld.pDrinkTurns?.[i]) || 0);
-  startStamina = ld.startStamina != null && Number.isFinite(Number(ld.startStamina)) ? Number(ld.startStamina) : null;
 
-  const rawGroups = Array.isArray(ld.skillCardIdGroups) && ld.skillCardIdGroups.length
-    ? ld.skillCardIdGroups
+  let nextStageId = src.stageId ?? defaultStageId;
+  let nextCustomStage = null;
+  if (nextStageId === 'custom') {
+    if (isValidCustomStageObj(src.customStage)) {
+      nextCustomStage = safeClone(src.customStage);
+    } else {
+      nextStageId = defaultStageId;
+    }
+  } else if (produceExamIdOf(nextStageId)) {
+    const rawTurns = src.customStage?.turnTypes;
+    if (Array.isArray(rawTurns) && rawTurns.length && rawTurns.every((t) => TURN_CYCLE.includes(t))) {
+      nextCustomStage = { turnTypes: [...rawTurns] };
+    }
+  } else if (!Stages.getById(nextStageId)) {
+    nextStageId = defaultStageId;
+  }
+
+  stageId = nextStageId;
+  customStage = nextCustomStage;
+  enterPercents = Boolean(src.enterPercents);
+  supportBonus = clampSupportBonus(src.supportBonus);
+
+  const rawParams = Array.isArray(src.params) && src.params.length === 4 ? src.params : null;
+  if (rawParams && rawParams.every((x) => Number.isFinite(Number(x)))) {
+    params = [
+      Math.max(0, Math.round(Number(rawParams[0]))),
+      Math.max(0, Math.round(Number(rawParams[1]))),
+      Math.max(0, Math.round(Number(rawParams[2]))),
+      Math.max(1, Math.round(Number(rawParams[3]))),
+    ];
+  } else {
+    params = [2700, 800, 2000, 50];
+  }
+
+  const rawPItems = Array.isArray(src.pItemIds) ? src.pItemIds.slice(0, 12) : [];
+  const pLen = Math.max(4, rawPItems.length);
+  pItemIds = Array.from({ length: pLen }, (_, i) => {
+    const n = Number(rawPItems[i]);
+    return Number.isSafeInteger(n) && n > 0 ? n : 0;
+  });
+
+  pDrinkIds = Array.from({ length: 3 }, (_, i) => {
+    const n = Number(src.pDrinkIds?.[i]);
+    return Number.isSafeInteger(n) && n > 0 ? n : 0;
+  });
+  pDrinkTurns = Array.from({ length: 3 }, (_, i) => {
+    const n = Number(src.pDrinkTurns?.[i]);
+    return Number.isSafeInteger(n) && n >= 0 ? n : 0;
+  });
+
+  const parsedStartStamina = src.startStamina != null && src.startStamina !== '' ? Number(src.startStamina) : NaN;
+  startStamina = Number.isFinite(parsedStartStamina) && parsedStartStamina >= 1
+    ? Math.round(parsedStartStamina)
+    : null;
+
+  const rawGroups = Array.isArray(src.skillCardIdGroups) && src.skillCardIdGroups.length
+    ? src.skillCardIdGroups.slice(0, 4)
     : [[0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]];
-  skillCardIdGroups = rawGroups.map((g) => Array.from({ length: 6 }, (_, i) => Number(g?.[i]) || 0));
-  customizationGroups = fixCustomizationGroups(skillCardIdGroups, ld.customizationGroups).map((g) =>
+  skillCardIdGroups = rawGroups.map((g) => Array.from({ length: 6 }, (_, i) => {
+    const n = Number(Array.isArray(g) ? g[i] : 0);
+    return Number.isSafeInteger(n) && n > 0 ? n : 0;
+  }));
+  groupKeys = skillCardIdGroups.map(() => nextGroupKey++);
+  customizationGroups = fixCustomizationGroups(skillCardIdGroups, src.customizationGroups).map((g) =>
     Array.from({ length: 6 }, (_, i) => normalizeCustObject(g?.[i]))
   );
   if (!keepLink) {
@@ -234,7 +306,7 @@ function fitPItemSlots() {
 function buildSnapshotForShare(sim) {
   const stage = sim.stageObj;
   const ld = sim.fullLoadout;
-  if (!stage || stage.type !== 'contest' || stage.id === 'custom' || ld.skillCardIdGroups.length !== 2) {
+  if (!stage || stage.type !== 'contest' || stage.id === 'custom' || ld.enterPercents || ld.skillCardIdGroups.length !== 2) {
     return null;
   }
   const pItems4 = Array.from({ length: 4 }, (_, i) => ld.pItemIds[i] || 0);
@@ -247,7 +319,7 @@ function buildSnapshotForShare(sim) {
   const snapLoadout = {
     stageId: Number(stage.id),
     params: ld.params.map((n) => Math.max(0, Math.round(n))),
-    supportBonus: Math.max(0, Math.min(1, Number(ld.supportBonus) || 0)),
+    supportBonus: clampSupportBonus(ld.supportBonus),
     pItemIds: pItems4,
     skillCardIdGroups: cardGroups,
   };
@@ -275,7 +347,7 @@ const modals = createModals(Core, previewStages);
 const resultsView = createResultsView(Core, {
   onLoadHistoryItem(item) {
     if (item.linkLoadouts?.length) {
-      linkLoadouts = structuredClone(item.linkLoadouts);
+      linkLoadouts = safeClone(item.linkLoadouts);
       linkIndex = 0;
       applyLoadoutObj(linkLoadouts[0], true);
     } else if (item.loadout) {
@@ -355,6 +427,7 @@ function renderStageHeader(stage, config) {
     $('modePercent').classList.toggle('active', enterPercents);
     $('supportBonusWrap').hidden = enterPercents;
   }
+  $('supportBonus').disabled = !isContest || enterPercents;
 
   // 实时倍率显示
   if (config?.typeMultipliers) {
@@ -376,6 +449,7 @@ function renderStageHeader(stage, config) {
 function renderExamPanel(stage) {
   const isExam = Boolean(!previewStage && produceExamIdOf(stageId));
   $('examPanel').hidden = !isExam;
+  $('startStamina').disabled = !isExam;
   if (!isExam) return;
 
   const turnTypes = stage.turnTypes || [];
@@ -411,6 +485,7 @@ function renderExamPanel(stage) {
         renderAll();
       },
     });
+    if (pDrinkTurns[idx] > turnTypes.length) pDrinkTurns[idx] = 0;
     const turnSel = el('select');
     turnSel.add(new Option('自动规划回合', '0'));
     for (let t = 1; t <= turnTypes.length; t++) turnSel.add(new Option(`第 ${t} 回合饮用`, String(t)));
@@ -478,12 +553,18 @@ function renderDeck(stage, config) {
     else btn.append(el('span', '+ P道具', 'slot-name'));
     if (indText) btn.append(el('span', '!', 'warn-badge'));
     btn.ondragstart = () => { dragSource = { kind: 'pItem', idx }; };
+    btn.ondragend = () => { dragSource = null; };
     btn.ondragover = (e) => { if (dragSource?.kind === 'pItem') { e.preventDefault(); btn.classList.add('drag-over'); } };
     btn.ondragleave = () => btn.classList.remove('drag-over');
     btn.ondrop = (e) => {
       e.preventDefault();
       btn.classList.remove('drag-over');
-      if (dragSource?.kind === 'pItem' && dragSource.idx !== idx) {
+      if (
+        dragSource?.kind === 'pItem'
+        && dragSource.idx !== idx
+        && dragSource.idx >= 0
+        && dragSource.idx < pItemIds.length
+      ) {
         [pItemIds[dragSource.idx], pItemIds[idx]] = [pItemIds[idx], pItemIds[dragSource.idx]];
         renderAll();
       }
@@ -593,6 +674,7 @@ function renderDeck(stage, config) {
       if (indText) btn.append(el('span', '!', 'warn-badge'));
 
       btn.ondragstart = () => { dragSource = { kind: 'skillCard', gIdx, sIdx }; };
+      btn.ondragend = () => { dragSource = null; };
       btn.ondragover = (e) => { if (dragSource?.kind === 'skillCard') { e.preventDefault(); btn.classList.add('drag-over'); } };
       btn.ondragleave = () => btn.classList.remove('drag-over');
       btn.ondrop = (e) => {
@@ -600,9 +682,15 @@ function renderDeck(stage, config) {
         btn.classList.remove('drag-over');
         if (dragSource?.kind === 'skillCard' && (dragSource.gIdx !== gIdx || dragSource.sIdx !== sIdx)) {
           const { gIdx: fg, sIdx: fs } = dragSource;
-          [skillCardIdGroups[fg][fs], skillCardIdGroups[gIdx][sIdx]] = [skillCardIdGroups[gIdx][sIdx], skillCardIdGroups[fg][fs]];
-          [customizationGroups[fg][fs], customizationGroups[gIdx][sIdx]] = [customizationGroups[gIdx][sIdx], customizationGroups[fg][fs]];
-          renderAll();
+          if (
+            fg >= 0 && fg < skillCardIdGroups.length
+            && fs >= 0 && fs < skillCardIdGroups[fg].length
+            && customizationGroups[fg] && customizationGroups[gIdx]
+          ) {
+            [skillCardIdGroups[fg][fs], skillCardIdGroups[gIdx][sIdx]] = [skillCardIdGroups[gIdx][sIdx], skillCardIdGroups[fg][fs]];
+            [customizationGroups[fg][fs], customizationGroups[gIdx][sIdx]] = [customizationGroups[gIdx][sIdx], customizationGroups[fg][fs]];
+            renderAll();
+          }
         }
         dragSource = null;
       };
@@ -689,6 +777,7 @@ function renderRunControls() {
 }
 
 function renderAll() {
+  fitPItemSlots();
   const stage = currentStageObj();
   syncLinkState();
   const config = computeStageConfig();
@@ -721,16 +810,24 @@ function loadExample() {
   renderAll();
 }
 
+function stopSuggestWorker() {
+  if (!suggestWorker) return;
+  try { suggestWorker.terminate(); } catch {}
+  suggestWorker = null;
+}
+
 // ---------------- 自动模拟 ----------------
 function startAutoSimulation() {
   if (activeWorker || previewStage) return;
   manualAbort?.abort();
   manualAbort = null;
+  stopSuggestWorker();
 
   const stageObj = currentStageObj();
   const fullLoadout = buildLoadoutObj();
   syncLinkState();
-  const runs = Number($('runs').value) || 500;
+  const rawRuns = Math.round(Number($('runs').value) || 500);
+  const runs = Math.max(1, Math.min(10000, rawRuns));
   const seed = 56_003;
   const config = computeStageConfig();
 
@@ -743,8 +840,8 @@ function startAutoSimulation() {
   $('status').textContent = '正在启动模拟引擎…';
 
   const finish = (msg) => {
-    worker.terminate();
-    activeWorker = null;
+    if (activeWorker === worker) activeWorker = null;
+    try { worker.terminate(); } catch {}
     $('cancel').hidden = true;
     $('progress').hidden = true;
     renderRunControls();
@@ -752,53 +849,68 @@ function startAutoSimulation() {
   };
 
   worker.onmessage = ({ data }) => {
-    if (data.error) return finish('模拟失败：' + data.error);
-    if (data.result) {
-      const sim = {
-        stageObj,
-        fullLoadout,
-        linkLoadouts: linkLoadouts ? structuredClone(linkLoadouts) : null,
-        config,
-        idolId: config?.idol?.idolId || 0,
-        rawResult: data.result,
-        scores: data.scores,
-        minRun: data.minRun,
-        averageRun: data.averageRun,
-        maxRun: data.maxRun,
-        cardUsage: data.cardUsage,
-        scoreStats: data.scoreStats,
-        graph: data.graph,
-        plannedPDrinkTurns: data.plannedPDrinkTurns,
-      };
-      // 构建统一展示快照（即使是非 contest 模式也构造可展示结构）
-      sim.snapshot = buildSnapshotForShare(sim) || {
-        version: 1,
-        stage: { season: stageObj.season || 1, stage: stageObj.stage || 1 },
-        loadout: {
-          stageId: Number(stageObj.id) || 1,
-          params: fullLoadout.params,
-          supportBonus: fullLoadout.supportBonus,
-          pItemIds: fullLoadout.pItemIds.slice(0, 4),
-          skillCardIdGroups: fullLoadout.skillCardIdGroups.slice(0, 2),
-          customizationGroups: fullLoadout.customizationGroups.slice(0, 2),
-        },
-        names: [[], [], []],
-        result: data.result,
-      };
-      latestSim = sim;
-      resultsView.recordToHistory(sim);
-      resultsView.renderAutoResult(sim);
-      const drinkNote = data.plannedPDrinkTurns?.some((t) => t != null)
-        ? `（自动规划饮料回合：${data.plannedPDrinkTurns.map((t) => (t ? '第' + t + '回合' : '无')).join(' / ')}）`
-        : '';
-      return finish('模拟完成' + drinkNote);
+    if (activeWorker !== worker) return;
+    if (data?.error) return finish('模拟失败：' + data.error);
+    if (data?.result) {
+      try {
+        const sim = {
+          stageObj,
+          fullLoadout,
+          linkLoadouts: linkLoadouts ? safeClone(linkLoadouts) : null,
+          config,
+          idolId: config?.idol?.idolId || 0,
+          rawResult: data.result,
+          scores: data.scores,
+          minRun: data.minRun,
+          averageRun: data.averageRun,
+          maxRun: data.maxRun,
+          cardUsage: data.cardUsage,
+          scoreStats: data.scoreStats,
+          graph: data.graph,
+          plannedPDrinkTurns: data.plannedPDrinkTurns,
+        };
+        // 构建统一展示快照（非标准模式也填入真实卡名与舞台标题，确保导出图清晰完整）
+        const fallbackPItems = Array.from({ length: 4 }, (_, i) => fullLoadout.pItemIds[i] || 0);
+        const fallbackCards = fullLoadout.skillCardIdGroups.slice(0, 2).map((g) => Array.from({ length: 6 }, (_, i) => g[i] || 0));
+        sim.snapshot = buildSnapshotForShare(sim) || {
+          version: 1,
+          stage: { season: stageObj.season || 1, stage: stageObj.stage || 1 },
+          stageTitle: formatStageTitle(stageObj),
+          enterPercents: Boolean(fullLoadout.enterPercents),
+          loadout: {
+            stageId: Number(stageObj.id) || 1,
+            params: fullLoadout.params,
+            supportBonus: fullLoadout.supportBonus,
+            pItemIds: fallbackPItems,
+            skillCardIdGroups: fallbackCards,
+            customizationGroups: fullLoadout.customizationGroups.slice(0, 2),
+          },
+          names: [
+            fallbackPItems.map((id) => (id ? PItems.getById(id)?.name || String(id) : '')),
+            ...fallbackCards.map((g) => g.map((id) => (id ? SkillCards.getById(id)?.name || String(id) : ''))),
+          ],
+          result: data.result,
+        };
+        latestSim = sim;
+        resultsView.recordToHistory(sim);
+        resultsView.renderAutoResult(sim);
+        const drinkNote = data.plannedPDrinkTurns?.some((t) => t != null)
+          ? `（自动规划饮料回合：${data.plannedPDrinkTurns.map((t) => (t ? '第' + t + '回合' : '无')).join(' / ')}）`
+          : '';
+        return finish('模拟完成' + drinkNote);
+      } catch (err) {
+        return finish('结果渲染失败：' + (err?.message || String(err)));
+      }
     }
-    if (data.completed != null) {
-      $('progress').value = (data.completed / runs) * 100;
+    if (data?.completed != null) {
+      $('progress').value = Math.min(100, (data.completed / runs) * 100);
       $('status').textContent = `已完成 ${data.completed} / ${runs}`;
     }
   };
-  worker.onerror = () => finish('无法启动模拟引擎，请刷新页面重试。');
+  worker.onerror = () => {
+    if (activeWorker !== worker) return;
+    finish('无法启动模拟引擎，请刷新页面重试。');
+  };
   worker.postMessage({
     type: 'simulate',
     loadout: fullLoadout,
@@ -812,34 +924,52 @@ function startAutoSimulation() {
 
 // ---------------- 手动模拟推演 ----------------
 function requestPlaySuggestion(stageObj, fullLoadout, linkLds, state) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     if (!suggestWorker) {
       suggestWorker = new Worker(new URL('./engine.bundle.js?v=' + ASSET_VER, import.meta.url), { type: 'module' });
     }
-    const reqId = Date.now() + Math.random();
-    const handler = ({ data }) => {
-      if (data.type === 'suggestPlays' && data.requestId === reqId) {
-        suggestWorker.removeEventListener('message', handler);
-        resolve(data.suggestion || null);
+    const w = suggestWorker;
+    const reqId = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const cleanup = () => {
+      w.removeEventListener('message', onMsg);
+      w.removeEventListener('error', onErr);
+    };
+    const onMsg = ({ data }) => {
+      if (data?.type === 'suggestPlays' && data?.requestId === reqId) {
+        cleanup();
+        if (data.error) reject(new Error(data.error));
+        else resolve(data.suggestion || null);
       }
     };
-    suggestWorker.addEventListener('message', handler);
-    suggestWorker.postMessage({
-      type: 'suggestPlays',
-      requestId: reqId,
-      stage: stageObj,
-      loadout: fullLoadout,
-      linkLoadouts: linkLds,
-      state,
-      playouts: 100,
-      seed: 1,
-    });
+    const onErr = (ev) => {
+      cleanup();
+      if (suggestWorker === w) stopSuggestWorker();
+      reject(new Error(ev?.message || 'AI 推荐引擎异常'));
+    };
+    w.addEventListener('message', onMsg);
+    w.addEventListener('error', onErr);
+    try {
+      w.postMessage({
+        type: 'suggestPlays',
+        requestId: reqId,
+        stage: stageObj,
+        loadout: fullLoadout,
+        linkLoadouts: linkLds,
+        state,
+        playouts: 100,
+        seed: 1,
+      });
+    } catch (err) {
+      cleanup();
+      reject(err);
+    }
   });
 }
 
 async function startManualPlay() {
   if (previewStage) return;
   manualAbort?.abort();
+  stopSuggestWorker();
   const controller = new AbortController();
   manualAbort = controller;
   renderRunControls();
@@ -858,31 +988,60 @@ async function startManualPlay() {
     const engine = new StageEngine(config, linkConfigs);
     const inputCallback = (decision) => new Promise((resolve, reject) => {
       if (controller.signal.aborted) return reject(new Error('aborted'));
-      controller.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      let settled = false;
+      const safeResolve = (value) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      const safeReject = (err) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+      controller.signal.addEventListener('abort', () => safeReject(new Error('aborted')), { once: true });
 
       const currentLogs = engine.logger.getLogs(decision.state);
       if (decision.type !== 'CARD_SELECTION') {
-        modals.openManualSelectionModal(decision, idolId, resolve);
+        const promptManualChoice = () => {
+          if (controller.signal.aborted || settled) return;
+          modals.openManualSelectionModal(decision, idolId, safeResolve, () => {
+            if (controller.signal.aborted || settled) return;
+            // 必选决策被取消关闭时，在面板提供重开入口防止 Promise 永久挂起
+            $('empty').hidden = true;
+            $('result').hidden = true;
+            const host = $('manualPanel');
+            host.hidden = false;
+            const resumeBanner = el('div', '', 'lib-banner');
+            const resumeBtn = el('button', '继续完成当前选卡决策', 'mini-btn');
+            resumeBtn.type = 'button';
+            resumeBtn.onclick = promptManualChoice;
+            resumeBanner.append(el('span', '当前步骤需要完成选卡后才能继续推进：'), resumeBtn);
+            host.prepend(resumeBanner);
+          });
+        };
+        promptManualChoice();
         return;
       }
 
       const renderTurn = (suggestion) => {
+        if (controller.signal.aborted || settled) return;
         resultsView.renderManualView({
           logs: currentLogs,
           decision,
           suggestion,
           idolId,
           finished: false,
-          onChoose: resolve,
-          onOpenSetHand: (st) => modals.openSetHandModal(st, idolId, (cards) => resolve({ setHand: cards })),
-          onOpenSetValues: (st, plan, maxSt) => modals.openSetValuesModal(st, plan, maxSt, (values) => resolve({ setValues: values })),
+          onChoose: safeResolve,
+          onOpenSetHand: (st) => modals.openSetHandModal(st, idolId, (cards) => safeResolve({ setHand: cards })),
+          onOpenSetValues: (st, plan, maxSt) => modals.openSetValuesModal(st, plan, maxSt, (values) => safeResolve({ setValues: values })),
         });
       };
       renderTurn(null);
       if ($('showSuggest').checked) {
         requestPlaySuggestion(stageObj, fullLoadout, stageObj.type === 'linkContest' ? linkLoadouts : null, decision.state)
           .then((suggestion) => {
-            if (!controller.signal.aborted && suggestion) renderTurn(suggestion);
+            if (!controller.signal.aborted && !settled && suggestion) renderTurn(suggestion);
           })
           .catch(() => {});
       }
@@ -904,6 +1063,7 @@ async function startManualPlay() {
       $('status').textContent = '手动推演异常：' + (err?.message || String(err));
     }
   } finally {
+    stopSuggestWorker();
     if (manualAbort === controller) manualAbort = null;
     renderRunControls();
   }
@@ -951,14 +1111,15 @@ $('modePercent').onclick = () => { enterPercents = true; renderAll(); };
 const bindNum = (id, setter) => {
   $(id).oninput = () => { setter(Number($(id).value) || 0); renderAll(); };
 };
-bindNum('paramVo', (v) => { params[0] = v; });
-bindNum('paramDa', (v) => { params[1] = v; });
-bindNum('paramVi', (v) => { params[2] = v; });
+bindNum('paramVo', (v) => { params[0] = Math.max(0, v); });
+bindNum('paramDa', (v) => { params[1] = Math.max(0, v); });
+bindNum('paramVi', (v) => { params[2] = Math.max(0, v); });
 bindNum('paramStamina', (v) => { params[3] = Math.max(1, v); });
-bindNum('supportBonus', (v) => { supportBonus = Math.max(0, v / 100); });
+bindNum('supportBonus', (v) => { supportBonus = clampSupportBonus(v / 100); });
 $('startStamina').oninput = () => {
   const raw = $('startStamina').value.trim();
-  startStamina = raw ? Math.max(1, Number(raw)) : null;
+  const parsed = raw ? Number(raw) : NaN;
+  startStamina = Number.isFinite(parsed) && parsed >= 1 ? Math.round(parsed) : null;
 };
 
 $('calcStaminaBtn').onclick = () => {
@@ -989,6 +1150,9 @@ $('clearAll').onclick = () => {
   startStamina = null;
   skillCardIdGroups = [[0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]];
   customizationGroups = [[{}, {}, {}, {}, {}, {}], [{}, {}, {}, {}, {}, {}]];
+  groupKeys = [nextGroupKey++, nextGroupKey++];
+  linkLoadouts = null;
+  linkIndex = 0;
   syncInputsFromState();
   renderAll();
 };
@@ -1008,14 +1172,16 @@ $('saveDeckBtn').onclick = () => {
   const stageObj = currentStageObj();
   const fullLoadout = buildLoadoutObj();
   const config = computeStageConfig();
-  resultsView.saveCurrentDeck({
+  const res = resultsView.saveCurrentDeck({
     stageObj,
     fullLoadout,
     linkLoadouts: stageObj.type === 'linkContest' ? linkLoadouts : null,
     config,
     latestSim,
   });
-  $('status').textContent = '已将当前编成收藏至「历史 / 卡组库 → 已保存」，随时可一键载入。';
+  $('status').textContent = res?.ok === false
+    ? res.error
+    : '已将当前编成收藏至「历史 / 卡组库 → 已保存」，随时可一键载入。';
   if ($('deckLibDialog')?.open) {
     resultsView.renderDeckLibrary($('deckLibBody'), {
       sim: latestSim,
@@ -1054,7 +1220,7 @@ $('share').onclick = async () => {
   if (!latestSim || $('share').disabled) return;
   const snapshot = buildSnapshotForShare(latestSim);
   if (!snapshot) {
-    $('shareFeedback').textContent = '群聊短码仅支持标准竞技场 2 行编成，当前模式请点页面上方「复制编成 URL」分享。';
+    $('shareFeedback').textContent = '群聊短码仅支持标准竞技场（# 数值模式、2 行编成），当前模式请点页面上方「复制编成 URL」分享。';
     return;
   }
   $('share').disabled = true;
@@ -1127,7 +1293,7 @@ $('importForm').onsubmit = async (e) => {
   }
 };
 
-// 初始化加载：优先 URL 短码 ?code= -> 其次 URL 编成参数 -> 否则载入示例编成
+// 初始化加载：优先 URL 短码 ?code= -> 其次 Link Contest ?loadout= -> 其次单编成参数 -> 否则载入示例编成
 const urlParams = new URLSearchParams(location.search);
 const sharedCode = urlParams.get('code')?.trim().toLowerCase();
 if (sharedCode && /^a[0-9a-f]{10}$/.test(sharedCode)) {
@@ -1135,6 +1301,19 @@ if (sharedCode && /^a[0-9a-f]{10}$/.test(sharedCode)) {
   $('importCode').value = sharedCode;
   await $('importForm').onsubmit(new Event('submit'));
   if (latestSim && urlParams.get('view') === 'image') $('image').click();
+} else if (urlParams.has('loadout') && typeof loadoutsFromSearchParams === 'function') {
+  try {
+    const parsedList = loadoutsFromSearchParams(urlParams);
+    if (Array.isArray(parsedList) && parsedList.length) {
+      linkLoadouts = parsedList.map((item) => safeClone(item));
+      linkIndex = 0;
+      applyLoadoutObj(linkLoadouts[0], true);
+    } else {
+      loadExample();
+    }
+  } catch {
+    loadExample();
+  }
 } else if (urlParams.has('cards') || urlParams.has('stage') || urlParams.has('items')) {
   try {
     const parsed = loadoutFromSearchParams(urlParams);

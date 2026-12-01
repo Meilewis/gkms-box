@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Any
@@ -64,17 +65,16 @@ IDOL_RARITY_MAP: Dict[str, str] = {
 }
 
 
+_YAML_UNESCAPE_RE = re.compile(r'\\(["\\nt])')
+_YAML_UNESCAPE_MAP = {'"': '"', "\\": "\\", "n": "\n", "t": "\t"}
+
+
 def unquote_yaml_scalar(raw: str) -> str:
     """剥离 YAML 标量最外层成对引号并还原常见转义。"""
     s = raw.strip()
     if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
         inner = s[1:-1]
-        return (
-            inner.replace('\\"', '"')
-            .replace("\\\\", "\\")
-            .replace("\\n", "\n")
-            .replace("\\t", "\t")
-        )
+        return _YAML_UNESCAPE_RE.sub(lambda m: _YAML_UNESCAPE_MAP[m.group(1)], inner)
     if len(s) >= 2 and s[0] == "'" and s[-1] == "'":
         return s[1:-1].replace("''", "'")
     return s
@@ -129,8 +129,9 @@ def load_yaml_file(filename: str, local_dir: Path | None) -> str:
     url = f"{RAW_BASE}/{filename}"
     curl_bin = "curl.exe" if os.name == "nt" else "curl"
     proc = subprocess.run(
-        [curl_bin, "-fsSL", "--retry", "3", "--connect-timeout", "15", url],
+        [curl_bin, "-fsSL", "--retry", "3", "--connect-timeout", "15", "--max-time", "60", url],
         capture_output=True,
+        timeout=90,
     )
     if proc.returncode != 0:
         err = proc.stderr.decode("utf-8", errors="replace").strip()
@@ -261,7 +262,16 @@ def build_cidol_cards(
 
 def write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp_path = path.parent / f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp_path, path)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
 
 
 def sync_all(local_dir: Path | None, out_dirs: List[Path]) -> Dict[str, Any]:
@@ -273,6 +283,11 @@ def sync_all(local_dir: Path | None, out_dirs: List[Path]) -> Dict[str, Any]:
     characters = build_characters(raw_chars)
     support = build_support_cards(raw_support)
     cidol = build_cidol_cards(raw_idol, raw_skins)
+
+    if len(characters) < 10 or len(support) < 100 or len(cidol) < 100:
+        raise RuntimeError(
+            f"卡池解析结果异常偏少（characters={len(characters)}, support={len(support)}, cidol={len(cidol)}），已拒绝覆盖输出文件。"
+        )
 
     now_iso = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     ssr_count = sum(1 for c in support if c["rarity"] == "3")

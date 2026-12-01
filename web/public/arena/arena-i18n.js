@@ -1,6 +1,6 @@
 // 竞技场模拟器简体中文术语、图标与通用工具函数
 
-export const ASSET_VER = '20261201-v7';
+export const ASSET_VER = '20261201-v8';
 export const MAX_BEANS = 3;
 export const numFmt = new Intl.NumberFormat('zh-CN');
 export const pctFmt = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
@@ -259,20 +259,28 @@ export function formatStageShort(stage) {
 
 // 列表图标不设 crossOrigin，避免上游未带 CORS 头时裂图
 export function iconImg(kind, id, idolId) {
+  const safeId = Number(id);
+  const safeIdol = Number(idolId);
+  if (!Number.isSafeInteger(safeId) || safeId <= 0) {
+    const empty = document.createElement('span');
+    empty.hidden = true;
+    return empty;
+  }
+  const validIdol = Number.isSafeInteger(safeIdol) && safeIdol > 0 ? safeIdol : 0;
   const icon = new Image();
   icon.alt = '';
   icon.loading = 'lazy';
   const dir = kind === 'pItem' ? 'p_items' : kind === 'pDrink' ? 'p_drinks' : kind === 'idol' ? 'idols' : 'skill_cards';
   if (kind === 'idol') {
-    icon.src = `https://gkimg.ris.moe/idols/${id}.webp`;
+    icon.src = `https://gkimg.ris.moe/idols/${safeId}.webp`;
     icon.onerror = () => icon.remove();
     return icon;
   }
   const base = `https://gkimg.ris.moe/${dir}/icons/`;
-  const first = kind === 'skillCard' && idolId ? `${id}_${idolId}` : String(id);
+  const first = kind === 'skillCard' && validIdol ? `${safeId}_${validIdol}` : String(safeId);
   const fallbacks = kind === 'skillCard'
-    ? [...new Set([first, String(id), `${id}_6`])].map((n) => `${base}${n}.webp`)
-    : [`${base}${id}.webp`];
+    ? [...new Set([first, String(safeId), `${safeId}_6`])].map((n) => `${base}${n}.webp`)
+    : [`${base}${safeId}.webp`];
   let idx = 0;
   icon.src = fallbacks[0];
   icon.onerror = () => {
@@ -285,12 +293,16 @@ export function iconImg(kind, id, idolId) {
 
 // Canvas 导出专用：串行加载，CORS 失败优雅降级
 export function loadCanvasIcon(kind, id, idolId) {
+  const safeId = Number(id);
+  const safeIdol = Number(idolId);
+  if (!Number.isSafeInteger(safeId) || safeId <= 0) return Promise.resolve(null);
+  const validIdol = Number.isSafeInteger(safeIdol) && safeIdol > 0 ? safeIdol : 0;
   const dir = kind === 'pItem' ? 'p_items' : kind === 'pDrink' ? 'p_drinks' : 'skill_cards';
   const base = `https://gkimg.ris.moe/${dir}/icons/`;
-  const first = kind === 'skillCard' && idolId ? `${id}_${idolId}` : String(id);
+  const first = kind === 'skillCard' && validIdol ? `${safeId}_${validIdol}` : String(safeId);
   const urls = kind === 'skillCard'
-    ? [...new Set([first, String(id), `${id}_6`])].map((n) => `${base}${n}.webp`)
-    : [`${base}${id}.webp`];
+    ? [...new Set([first, String(safeId), `${safeId}_6`])].map((n) => `${base}${n}.webp`)
+    : [`${base}${safeId}.webp`];
   return new Promise((resolve) => {
     let idx = 0;
     const next = () => {

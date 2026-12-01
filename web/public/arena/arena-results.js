@@ -10,14 +10,183 @@ import {
   formatStageTitle,
   iconImg,
   loadCanvasIcon,
+  normalizeCustObject,
   numFmt,
-} from './arena-i18n.js?v=20261201-v7';
+} from './arena-i18n.js?v=20261201-v8';
 
 const HISTORY_STORAGE_KEY = 'gkms-box.arena.history.v1';
 const SAVED_STORAGE_KEY = 'gkms-box.arena.saved.v1';
 const MAX_HISTORY = 20;
 const MAX_SAVED = 100;
 const SVG_NS = 'http://www.w3.org/2000/svg';
+const VALID_PLANS = new Set(['sense', 'logic', 'anomaly', 'free']);
+const VALID_TURN_TYPES = new Set(['vocal', 'dance', 'visual']);
+
+function safeClone(val) {
+  if (val == null || typeof val !== 'object') return val;
+  if (typeof structuredClone === 'function') {
+    try { return structuredClone(val); } catch {}
+  }
+  return JSON.parse(JSON.stringify(val));
+}
+
+function toSafeInt(v, min = 0, max = 1e9, fallback = 0) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  const r = Math.round(n);
+  if (r < min) return min;
+  if (r > max) return max;
+  return r;
+}
+
+function toFiniteOrNull(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.round(n) : null;
+}
+
+function sanitizeCustomStage(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  if (Array.isArray(raw.turnTypes)) {
+    const turns = raw.turnTypes.filter((t) => VALID_TURN_TYPES.has(t)).slice(0, 30);
+    if (turns.length) out.turnTypes = turns;
+  }
+  if (raw.turnCounts && typeof raw.turnCounts === 'object') {
+    out.turnCounts = {
+      vocal: toSafeInt(raw.turnCounts.vocal, 0, 30, 0),
+      dance: toSafeInt(raw.turnCounts.dance, 0, 30, 0),
+      visual: toSafeInt(raw.turnCounts.visual, 0, 30, 0),
+    };
+  }
+  if (raw.criteria && typeof raw.criteria === 'object') {
+    out.criteria = {
+      vocal: Math.max(0, Number(raw.criteria.vocal) || 0),
+      dance: Math.max(0, Number(raw.criteria.dance) || 0),
+      visual: Math.max(0, Number(raw.criteria.visual) || 0),
+    };
+  }
+  if (typeof raw.plan === 'string' && VALID_PLANS.has(raw.plan)) out.plan = raw.plan;
+  if (typeof raw.firstTurn === 'string' && raw.firstTurn.length <= 24) out.firstTurn = raw.firstTurn;
+  if (typeof raw.effects === 'string') out.effects = raw.effects.slice(0, 4000);
+  else if (Array.isArray(raw.effects)) out.effects = safeClone(raw.effects.slice(0, 40));
+  return out;
+}
+
+function sanitizeLoadout(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const stageId = typeof raw.stageId === 'number' && Number.isSafeInteger(raw.stageId) && raw.stageId > 0
+    ? raw.stageId
+    : (typeof raw.stageId === 'string' && raw.stageId.trim() && raw.stageId.length <= 40 ? raw.stageId.trim() : null);
+  if (stageId == null) return null;
+
+  const rawParams = Array.isArray(raw.params) && raw.params.length === 4 ? raw.params : [2700, 800, 2000, 50];
+  const params = [
+    toSafeInt(rawParams[0], 0, 99999, 2700),
+    toSafeInt(rawParams[1], 0, 99999, 800),
+    toSafeInt(rawParams[2], 0, 99999, 2000),
+    toSafeInt(rawParams[3], 1, 9999, 50),
+  ];
+
+  const rawBonus = Number(raw.supportBonus);
+  const supportBonus = Number.isFinite(rawBonus)
+    ? (Math.round(Math.max(0, Math.min(2, rawBonus)) * 1000) / 1000 || 0)
+    : 0.1;
+
+  const rawPItems = Array.isArray(raw.pItemIds) ? raw.pItemIds.slice(0, 12) : [];
+  const pLen = Math.max(4, rawPItems.length);
+  const pItemIds = Array.from({ length: pLen }, (_, i) => toSafeInt(rawPItems[i], 0, 9999999, 0));
+
+  const pDrinkIds = Array.from({ length: 3 }, (_, i) => toSafeInt(raw.pDrinkIds?.[i], 0, 9999999, 0));
+  const pDrinkTurns = Array.from({ length: 3 }, (_, i) => toSafeInt(raw.pDrinkTurns?.[i], 0, 30, 0));
+  const parsedStam = raw.startStamina != null && raw.startStamina !== '' ? Number(raw.startStamina) : NaN;
+  const startStamina = Number.isFinite(parsedStam) && parsedStam >= 1 ? Math.round(Math.min(9999, parsedStam)) : null;
+
+  const rawGroups = Array.isArray(raw.skillCardIdGroups) && raw.skillCardIdGroups.length
+    ? raw.skillCardIdGroups.slice(0, 4)
+    : [[0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]];
+  const skillCardIdGroups = rawGroups.map((g) => Array.from({ length: 6 }, (_, i) =>
+    toSafeInt(Array.isArray(g) ? g[i] : 0, 0, 9999999, 0)
+  ));
+
+  const rawCustGroups = Array.isArray(raw.customizationGroups) ? raw.customizationGroups : [];
+  const customizationGroups = skillCardIdGroups.map((_, gIdx) => Array.from({ length: 6 }, (__, sIdx) =>
+    normalizeCustObject(Array.isArray(rawCustGroups[gIdx]) ? rawCustGroups[gIdx][sIdx] : null)
+  ));
+
+  return {
+    stageId,
+    enterPercents: Boolean(raw.enterPercents),
+    customStage: sanitizeCustomStage(raw.customStage),
+    supportBonus,
+    params,
+    pItemIds,
+    pDrinkIds,
+    pDrinkTurns,
+    startStamina,
+    skillCardIdGroups,
+    customizationGroups,
+  };
+}
+
+function sanitizeDeckEntry(raw, fallbackPrefix = 'sv') {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const loadout = sanitizeLoadout(raw.loadout);
+  if (!loadout) return null;
+
+  const idStr = typeof raw.id === 'string' && raw.id.trim()
+    ? raw.id.trim().slice(0, 64)
+    : `${fallbackPrefix}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+
+  const linkLoadouts = Array.isArray(raw.linkLoadouts) && raw.linkLoadouts.length
+    ? raw.linkLoadouts.slice(0, 5).map(sanitizeLoadout).filter(Boolean)
+    : null;
+
+  const beans = loadout.customizationGroups.flat().reduce((sum, c) => sum + beanCountOf(c), 0);
+  const savedAtMs = Number.isFinite(Number(raw.savedAtMs)) && Number(raw.savedAtMs) > 0
+    ? Math.round(Number(raw.savedAtMs))
+    : Date.now();
+
+  return {
+    id: idStr,
+    sourceId: typeof raw.sourceId === 'string' ? raw.sourceId.trim().slice(0, 64) : undefined,
+    name: typeof raw.name === 'string' ? raw.name.trim().slice(0, 80) : '',
+    stageKey: String(raw.stageKey ?? loadout.stageId).slice(0, 40),
+    stageTitle: typeof raw.stageTitle === 'string' && raw.stageTitle.trim() ? raw.stageTitle.trim().slice(0, 80) : `舞台 #${loadout.stageId}`,
+    stageShort: typeof raw.stageShort === 'string' && raw.stageShort.trim() ? raw.stageShort.trim().slice(0, 40) : '',
+    plan: VALID_PLANS.has(raw.plan) ? raw.plan : 'free',
+    idolId: toSafeInt(raw.idolId, 0, 99999, 0),
+    mean: toFiniteOrNull(raw.mean),
+    median: toFiniteOrNull(raw.median),
+    min: toFiniteOrNull(raw.min),
+    max: toFiniteOrNull(raw.max),
+    q1: toFiniteOrNull(raw.q1),
+    q3: toFiniteOrNull(raw.q3),
+    runs: toSafeInt(raw.runs, 0, 100000, 0),
+    beans,
+    savedAtMs,
+    savedAt: typeof raw.savedAt === 'string' ? raw.savedAt.slice(0, 32) : '',
+    loadout,
+    linkLoadouts: linkLoadouts && linkLoadouts.length ? linkLoadouts : null,
+  };
+}
+
+function sanitizeDeckList(rawList, limit, prefix) {
+  if (!Array.isArray(rawList)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of rawList) {
+    const clean = sanitizeDeckEntry(item, prefix);
+    if (!clean) continue;
+    let uid = clean.id;
+    while (seen.has(uid)) uid = `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+    clean.id = uid;
+    seen.add(uid);
+    out.push(clean);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
 
 // 回合均值曲线全部可绘指标（对应 Core.S 中的数字枚举键）
 const CURVE_METRICS = [
@@ -46,6 +215,7 @@ function svgEl(tag, attrs = {}) {
 function niceCeiling(maxVal) {
   if (!Number.isFinite(maxVal) || maxVal <= 0) return 10;
   const exp = Math.pow(10, Math.floor(Math.log10(maxVal)));
+  if (!Number.isFinite(exp) || exp <= 0) return maxVal;
   const norm = maxVal / exp;
   let step;
   if (norm <= 1.2) step = 1.2;
@@ -58,7 +228,8 @@ function niceCeiling(maxVal) {
   else if (norm <= 6) step = 6;
   else if (norm <= 8) step = 8;
   else step = 10;
-  return step * exp;
+  const res = step * exp;
+  return Number.isFinite(res) ? res : maxVal;
 }
 
 export function formatCompactScore(val) {
@@ -80,32 +251,34 @@ function formatMetricValue(val, digits = 1) {
 
 function computeQuantiles(scores, fallbackResult) {
   if (Array.isArray(scores) && scores.length) {
-    const sorted = [...scores].sort((a, b) => a - b);
-    const len = sorted.length;
-    const at = (p) => {
-      const idx = (len - 1) * p;
-      const lo = Math.floor(idx);
-      const hi = Math.ceil(idx);
-      return Math.round(sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo));
-    };
-    const mean = Math.round(sorted.reduce((a, b) => a + b, 0) / len);
-    return {
-      min: Math.round(sorted[0]),
-      q1: at(0.25),
-      median: at(0.5),
-      mean,
-      q3: at(0.75),
-      max: Math.round(sorted[len - 1]),
-      approx: false,
-    };
+    const sorted = scores.map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+    if (sorted.length) {
+      const len = sorted.length;
+      const at = (p) => {
+        const idx = (len - 1) * p;
+        const lo = Math.floor(idx);
+        const hi = Math.ceil(idx);
+        return Math.round(sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo));
+      };
+      const mean = Math.round(sorted.reduce((a, b) => a + b, 0) / len);
+      return {
+        min: Math.round(sorted[0]),
+        q1: at(0.25),
+        median: at(0.5),
+        mean,
+        q3: at(0.75),
+        max: Math.round(sorted[len - 1]),
+        approx: false,
+      };
+    }
   }
   if (!fallbackResult) return null;
   const min = Math.round(Number(fallbackResult.min) || 0);
   const median = Math.round(Number(fallbackResult.median) || 0);
   const mean = Math.round(Number(fallbackResult.mean) || 0);
   const max = Math.round(Number(fallbackResult.max) || 0);
-  const q1 = fallbackResult.q1 != null ? Math.round(fallbackResult.q1) : Math.round((min + median) / 2);
-  const q3 = fallbackResult.q3 != null ? Math.round(fallbackResult.q3) : Math.round((median + max) / 2);
+  const q1 = fallbackResult.q1 != null && Number.isFinite(Number(fallbackResult.q1)) ? Math.round(Number(fallbackResult.q1)) : Math.round((min + median) / 2);
+  const q3 = fallbackResult.q3 != null && Number.isFinite(Number(fallbackResult.q3)) ? Math.round(Number(fallbackResult.q3)) : Math.round((median + max) / 2);
   return { min, q1, median, mean, q3, max, approx: fallbackResult.q1 == null };
 }
 
@@ -129,7 +302,7 @@ export function loadHistory() {
   try {
     const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
     const list = raw ? JSON.parse(raw) : [];
-    return Array.isArray(list) ? list.slice(0, MAX_HISTORY) : [];
+    return sanitizeDeckList(list, MAX_HISTORY, 'h');
   } catch {
     return [];
   }
@@ -137,15 +310,18 @@ export function loadHistory() {
 
 export function saveHistory(list) {
   try {
-    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(list.slice(0, MAX_HISTORY)));
-  } catch {}
+    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(sanitizeDeckList(list, MAX_HISTORY, 'h')));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function loadSavedDecks() {
   try {
     const raw = localStorage.getItem(SAVED_STORAGE_KEY);
     const list = raw ? JSON.parse(raw) : [];
-    return Array.isArray(list) ? list.slice(0, MAX_SAVED) : [];
+    return sanitizeDeckList(list, MAX_SAVED, 'sv');
   } catch {
     return [];
   }
@@ -153,8 +329,11 @@ export function loadSavedDecks() {
 
 export function saveSavedDecks(list) {
   try {
-    localStorage.setItem(SAVED_STORAGE_KEY, JSON.stringify(list.slice(0, MAX_SAVED)));
-  } catch {}
+    localStorage.setItem(SAVED_STORAGE_KEY, JSON.stringify(sanitizeDeckList(list, MAX_SAVED, 'sv')));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedParams, onLibraryChanged }) {
@@ -177,7 +356,7 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
   let activeTab = 'logs';
   let activeChart = 'hist';
   let activeRunKind = 'averageRun';
-  let statSort = { by: 'score', dir: 'desc' };
+  let statSort = { by: 'avgScore', dir: 'desc' };
   let currentSim = null;
 
   // 多曲线选中指标与交互选定回合
@@ -192,6 +371,7 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
   let libFilterIdol = 'all';
   let expandedDeckIds = new Set();
   let editingDeckId = null;
+  let libFeedback = null; // { text, isError }
 
   const S_NAME_BY_INDEX = Object.fromEntries(Object.entries(S).map(([k, v]) => [v, k]));
 
@@ -408,26 +588,34 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
 
     const leftMetrics = activeMetrics.filter((m) => m.axis === 'left');
     const rightMetrics = activeMetrics.filter((m) => m.axis === 'right');
-    const n = activeMetrics[0].series.length;
+    const n = Math.min(...activeMetrics.map((m) => m.series.length));
+    if (n < 2) {
+      host.append(el('p', '曲线数据点数不足，无法绘制。', 'sub'));
+      return;
+    }
     if (selectedCurveTurn < 0 || selectedCurveTurn >= n) selectedCurveTurn = n - 1;
 
+    const finiteVals = (metrics) => metrics.flatMap((m) => m.series.slice(0, n).map((v) => Number(v) || 0).filter(Number.isFinite));
     const leftMax = leftMetrics.length
-      ? niceCeiling(Math.max(1, ...leftMetrics.flatMap((m) => m.series)))
+      ? niceCeiling(Math.max(1, ...finiteVals(leftMetrics)))
       : 0;
     const rightMax = rightMetrics.length
-      ? niceCeiling(Math.max(10, ...rightMetrics.flatMap((m) => m.series)))
+      ? niceCeiling(Math.max(10, ...finiteVals(rightMetrics)))
       : 0;
 
     const w = 540;
     const h = 210;
-    const padL = leftMetrics.length ? 42 : 18;
+    const padL = leftMetrics.length ? (leftMax >= 1000 ? 52 : 42) : 18;
     const padR = rightMetrics.length ? 58 : 18;
     const padT = 18;
     const padB = 30;
     const plotW = w - padL - padR;
     const plotH = h - padT - padB;
     const xOf = (i) => padL + (n > 1 ? (i / (n - 1)) * plotW : plotW / 2);
-    const yOf = (v, maxV) => padT + plotH - (maxV > 0 ? Math.max(0, v) / maxV : 0) * plotH;
+    const yOf = (v, maxV) => {
+      const ratio = maxV > 0 && Number.isFinite(v) ? Math.max(0, Math.min(1, v / maxV)) : 0;
+      return padT + plotH - ratio * plotH;
+    };
 
     const svg = svgEl('svg', { viewBox: `0 0 ${w} ${h}`, class: 'curve-svg multi-curve-svg' });
 
@@ -469,8 +657,9 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
       }
     }
 
-    // X 轴回合编号
+    // X 轴回合编号（缓存节点以便切换回合时同步高亮）
     const labelStep = n > 15 ? 2 : 1;
+    const xLabelNodes = new Map();
     for (let i = 0; i < n; i++) {
       if (i !== 0 && i !== n - 1 && i % labelStep !== 0) continue;
       const xt = svgEl('text', {
@@ -483,13 +672,14 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
       });
       xt.textContent = String(i);
       svg.append(xt);
+      xLabelNodes.set(i, xt);
     }
 
     // 绘制面积与折线（先左轴 buff，最后绘分数使其更清晰）
     const ordered = [...leftMetrics, ...rightMetrics];
     for (const m of ordered) {
       const maxV = m.axis === 'right' ? rightMax : leftMax;
-      const ptsArr = m.series.map((v, i) => [xOf(i), yOf(Number(v) || 0, maxV)]);
+      const ptsArr = m.series.slice(0, n).map((v, i) => [xOf(i), yOf(Number(v) || 0, maxV)]);
       const pts = ptsArr.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
       const areaPts = `${ptsArr[0][0].toFixed(1)},${(padT + plotH).toFixed(1)} ${pts} ${ptsArr[n - 1][0].toFixed(1)},${(padT + plotH).toFixed(1)}`;
       svg.append(svgEl('polygon', { fill: m.area, points: areaPts }));
@@ -537,6 +727,10 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
       const gx = xOf(turnIdx).toFixed(1);
       guideLine.setAttribute('x1', gx);
       guideLine.setAttribute('x2', gx);
+      for (const [idx, node] of xLabelNodes.entries()) {
+        node.setAttribute('fill', idx === turnIdx ? '#eef3fb' : '#9ab0ca');
+        node.setAttribute('font-weight', idx === turnIdx ? '700' : '400');
+      }
       for (const { m, maxV, dot } of focusDots) {
         dot.setAttribute('cx', gx);
         dot.setAttribute('cy', yOf(Number(m.series[turnIdx]) || 0, maxV).toFixed(1));
@@ -552,14 +746,16 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
       }
     };
 
-    // 为每个回合列添加透明交互热区（支持桌面悬停 & 移动端点击）
+    // 为每个回合列添加透明交互热区（裁剪首末边界不越出绘图区）
     const colW = n > 1 ? plotW / (n - 1) : plotW;
     for (let i = 0; i < n; i++) {
       const cx = xOf(i);
+      const x0 = Math.max(padL, cx - colW / 2);
+      const x1 = Math.min(w - padR, cx + colW / 2);
       const hit = svgEl('rect', {
-        x: Math.max(padL, cx - colW / 2).toFixed(1),
+        x: x0.toFixed(1),
         y: padT,
-        width: colW.toFixed(1),
+        width: Math.max(2, x1 - x0).toFixed(1),
         height: plotH + 14,
         fill: 'transparent',
         style: 'cursor:pointer',
@@ -611,7 +807,7 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
 
     const chart = el('div', '', 'chart');
     const maxBin = Math.max(1, ...result.bins);
-    const meanBin = Math.min(11, Math.floor((result.mean - result.min) / Math.max(1, result.width)));
+    const meanBin = Math.max(0, Math.min(11, Math.floor((result.mean - result.min) / Math.max(1, result.width))));
     result.bins.forEach((count, i) => {
       const bar = el('span', '', i === meanBin ? 'mean-bin' : '');
       bar.style.height = (count / maxBin * 100) + '%';
@@ -737,8 +933,9 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
           const beanCnt = beanCountOf(r.c);
           name = cardNameById(r.id, r.level) + (beanCnt ? ` (${beanCnt}豆)` : '');
         }
-        const uses = (r.uses ?? r.use ?? 0) / numRuns;
-        const usePct = r.draw > 0 ? (r.use / r.draw) * 100 : (r.uses ? (r.uses / numRuns) * 100 : 0);
+        const useCount = r.uses ?? r.use ?? 0;
+        const uses = useCount / numRuns;
+        const usePct = r.draw > 0 ? (useCount / r.draw) * 100 : (useCount ? (useCount / numRuns) * 100 : 0);
         const avgScore = (r.score || 0) / numRuns;
         return { name, uses, usePct, avgScore };
       });
@@ -915,14 +1112,30 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
     // 1. 顶部分段：最近历史 vs 已保存
     const modeBar = el('div', '', 'lib-mode-row');
     const seg = el('div', '', 'filter-group');
-    for (const [k, lb] of [['history', `最近历史 (${history.length}/${MAX_HISTORY})`], ['saved', `已保存 (${saved.length})`]]) {
+    for (const [k, lb] of [['history', `最近历史 (${history.length}/${MAX_HISTORY})`], ['saved', `已保存 (${saved.length}/${MAX_SAVED})`]]) {
       const btn = el('button', lb, 'filter-chip' + (libMode === k ? ' active' : ''));
       btn.type = 'button';
-      btn.onclick = () => { libMode = k; editingDeckId = null; rerender(); };
+      btn.onclick = () => { libMode = k; editingDeckId = null; libFeedback = null; rerender(); };
       seg.append(btn);
     }
     modeBar.append(seg);
     container.append(modeBar);
+
+    const fbSlot = el('div', '', 'lib-feedback');
+    fbSlot.hidden = true;
+    const syncLibFeedback = () => {
+      if (libFeedback?.text) {
+        fbSlot.textContent = libFeedback.text;
+        fbSlot.classList.toggle('is-error', Boolean(libFeedback.isError));
+        fbSlot.hidden = false;
+      } else {
+        fbSlot.textContent = '';
+        fbSlot.classList.remove('is-error');
+        fbSlot.hidden = true;
+      }
+    };
+    syncLibFeedback();
+    container.append(fbSlot);
 
     const sourceList = libMode === 'saved' ? saved : history;
 
@@ -983,8 +1196,8 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
           : '暂无模拟历史记录。运行一次模拟后会自动记录最近 20 套编成与分位分布。';
       container.append(el('p', emptyMsg, 'sub lib-empty'));
     } else {
-      const scoredItems = filtered.filter((x) => x.max != null && Number(x.max) > 0);
-      const scaleMax = scoredItems.length ? niceCeiling(Math.max(...scoredItems.map((x) => Number(x.max) || 0))) : 0;
+      const scoredItems = filtered.filter((x) => x.max != null && Number.isFinite(Number(x.max)));
+      const scaleMax = scoredItems.length ? niceCeiling(Math.max(10, ...scoredItems.map((x) => Number(x.max) || 0))) : 0;
 
       // 统一标尺刻度行（仅 4 个简洁刻度，窄屏零重叠）
       if (scaleMax > 0) {
@@ -1097,13 +1310,22 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
           favBtn.type = 'button';
           favBtn.disabled = alreadySaved;
           favBtn.onclick = () => {
+            const existing = loadSavedDecks();
+            if (existing.length >= MAX_SAVED) {
+              libFeedback = { text: `已保存卡组已达上限（${MAX_SAVED} 套），请先删除不需要的卡组后再收藏。`, isError: true };
+              rerender();
+              return;
+            }
             const copy = {
-              ...structuredClone(item),
+              ...safeClone(item),
               id: 'sv-' + Date.now() + '-' + Math.random().toString(16).slice(2, 6),
               sourceId: item.id,
               savedAtMs: Date.now(),
             };
-            saveSavedDecks([copy, ...loadSavedDecks()]);
+            const ok = saveSavedDecks([copy, ...existing]);
+            libFeedback = ok
+              ? { text: '已永久收藏到「已保存」列表。', isError: false }
+              : { text: '收藏失败：浏览器本地存储空间已满，请先清理部分旧卡组。', isError: true };
             rerender();
           };
           ops.append(favBtn);
@@ -1160,17 +1382,42 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
         try {
           const parsed = JSON.parse(area.value.trim());
           if (!Array.isArray(parsed)) throw new Error('格式应为数组');
-          const valid = parsed.filter((x) => x && typeof x === 'object' && x.loadout);
-          if (!valid.length) throw new Error('未找到有效卡组条目');
           const existing = loadSavedDecks();
           const existIds = new Set(existing.map((x) => x.id));
-          const merged = [...valid.filter((x) => !existIds.has(x.id)), ...existing].slice(0, MAX_SAVED);
-          saveSavedDecks(merged);
+          const candidates = [];
+          let skippedInvalid = 0;
+          let skippedDup = 0;
+          for (const raw of parsed) {
+            const clean = sanitizeDeckEntry(raw, 'sv');
+            if (!clean) { skippedInvalid++; continue; }
+            if (existIds.has(clean.id)) { skippedDup++; continue; }
+            existIds.add(clean.id);
+            candidates.push(clean);
+          }
+          if (!candidates.length) {
+            throw new Error(skippedDup ? `全部 ${skippedDup} 套卡组均已在收藏中` : '未找到有效卡组条目');
+          }
+          const remain = Math.max(0, MAX_SAVED - existing.length);
+          if (remain === 0) {
+            throw new Error(`已保存列表已满（上限 ${MAX_SAVED} 套），未覆盖原有收藏，请先删除部分后再导入`);
+          }
+          const toAdd = candidates.slice(0, remain);
+          const dropped = candidates.length - toAdd.length;
+          const merged = [...toAdd, ...existing];
+          if (!saveSavedDecks(merged)) {
+            throw new Error('浏览器本地存储空间不足，未能写入导入数据');
+          }
           libMode = 'saved';
-          msg.textContent = `已导入 ${valid.length} 套卡组。`;
+          const parts = [`成功导入 ${toAdd.length} 套卡组`];
+          if (skippedDup) parts.push(`跳过重复 ${skippedDup} 套`);
+          if (skippedInvalid) parts.push(`忽略无效 ${skippedInvalid} 项`);
+          if (dropped) parts.push(`因上限 ${MAX_SAVED} 套未导入 ${dropped} 套（保留了原有收藏）`);
+          libFeedback = { text: parts.join(' · ') + '。', isError: false };
           rerender();
         } catch (err) {
-          msg.textContent = '导入失败：' + (err?.message || 'JSON 格式无效');
+          libFeedback = { text: '导入失败：' + (err?.message || 'JSON 格式无效'), isError: true };
+          msg.textContent = libFeedback.text;
+          syncLibFeedback();
         }
       };
 
@@ -1197,6 +1444,7 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
   }
 
   function renderAutoResult(sim) {
+    if (currentSim !== sim) curveSimToken = null;
     currentSim = sim;
     const { snapshot } = sim;
     const { result, loadout: cfg } = snapshot;
@@ -1246,9 +1494,8 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
       beans: totalBeans,
       savedAtMs: nowMs,
       savedAt: new Date(nowMs).toLocaleTimeString('zh-CN', { hour12: false }),
-      loadout: structuredClone(fullLoadout),
-      linkLoadouts: linkLoadouts ? structuredClone(linkLoadouts) : null,
-      snapshot,
+      loadout: safeClone(fullLoadout),
+      linkLoadouts: linkLoadouts ? safeClone(linkLoadouts) : null,
     };
   }
 
@@ -1260,8 +1507,13 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
   }
 
   function saveCurrentDeck({ stageObj, fullLoadout, linkLoadouts, config, latestSim, name = '' }) {
-    const useSim = latestSim && String(latestSim.stageObj?.id) === String(stageObj?.id) &&
-      JSON.stringify(latestSim.fullLoadout) === JSON.stringify(fullLoadout);
+    const existing = loadSavedDecks();
+    if (existing.length >= MAX_SAVED) {
+      return { ok: false, error: `已保存卡组已达上限（${MAX_SAVED} 套），请先在「历史 / 卡组库」中删除不需要的条目。` };
+    }
+    const useSim = latestSim && String(latestSim.stageObj?.id) === String(stageObj?.id)
+      && JSON.stringify(latestSim.fullLoadout) === JSON.stringify(fullLoadout)
+      && JSON.stringify(latestSim.linkLoadouts || null) === JSON.stringify(linkLoadouts || null);
     let entry;
     if (useSim) {
       entry = buildHistoryEntryFromSim(latestSim, 'sv');
@@ -1286,17 +1538,19 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
         beans: totalBeans,
         savedAtMs: nowMs,
         savedAt: new Date(nowMs).toLocaleTimeString('zh-CN', { hour12: false }),
-        loadout: structuredClone(fullLoadout),
-        linkLoadouts: linkLoadouts ? structuredClone(linkLoadouts) : null,
-        snapshot: null,
+        loadout: safeClone(fullLoadout),
+        linkLoadouts: linkLoadouts ? safeClone(linkLoadouts) : null,
       };
     }
     if (name) entry.name = name;
-    const next = [entry, ...loadSavedDecks()].slice(0, MAX_SAVED);
-    saveSavedDecks(next);
+    const next = [entry, ...existing];
+    if (!saveSavedDecks(next)) {
+      return { ok: false, error: '保存失败：浏览器本地存储空间不足，请先清理部分旧卡组。' };
+    }
     libMode = 'saved';
+    libFeedback = null;
     onLibraryChanged?.(loadHistory().length, next.length);
-    return entry;
+    return { ok: true, entry };
   }
 
   function exportCsv() {
@@ -1349,7 +1603,8 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
       ctx.fillText(content, x, y, width);
     }
     write('GKMS BOX  /  竞技场模拟', 46, 52, 32);
-    write(`第 ${snapshot.stage.season} 赛季 · 第 ${snapshot.stage.stage} 舞台  ·  ${numFmt.format(result.runs)} 次  ·  ${totalBeans ? '带豆 ' + totalBeans + ' 颗' : '无豆'}`, 46, 90, 21, '#a9c3e6');
+    const stageHeading = snapshot.stageTitle || `第 ${snapshot.stage.season} 赛季 · 第 ${snapshot.stage.stage} 舞台`;
+    write(`${stageHeading}  ·  ${numFmt.format(result.runs)} 次  ·  ${totalBeans ? '带豆 ' + totalBeans + ' 颗' : '无豆'}`, 46, 90, 21, '#a9c3e6');
     write('平均分  ' + numFmt.format(result.mean), 46, 148, 38);
     write('中位数  ' + numFmt.format(result.median), 490, 148, 38);
     const highest = Math.max(1, ...result.bins);
@@ -1360,7 +1615,8 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
     });
     write('最低 ' + numFmt.format(result.min) + '  ·  最高 ' + numFmt.format(result.max), 46, 302, 18, '#a9c3e6');
     const [vo, da, vi, stamina] = cfg.params;
-    write(`Vo ${vo}   Da ${da}   Vi ${vi}   体力 ${stamina}   支援 +${Math.round(cfg.supportBonus * 1000) / 10}%`, 46, 336, 19);
+    const modeInfo = snapshot.enterPercents ? '直接倍率模式' : `支援 +${Math.round(cfg.supportBonus * 1000) / 10}%`;
+    write(`Vo ${vo}   Da ${da}   Vi ${vi}   体力 ${stamina}   ${modeInfo}`, 46, 336, 19);
 
     const groups = [cfg.pItemIds, ...cfg.skillCardIdGroups];
     const groupTitles = ['P 道具', '主回忆', '副回忆'];
@@ -1384,7 +1640,12 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
       });
     }));
     write('网页模拟结果 · 引擎来源 Gakumas Tools (BSD-3) · ' + result.revision, 46, 744, 16, '#a9c3e6');
-    document.getElementById('download').href = canvas.toDataURL('image/png');
+    try {
+      const dataUrl = canvas.toDataURL('image/png');
+      if (dataUrl.startsWith('data:image/')) {
+        document.getElementById('download').href = dataUrl;
+      }
+    } catch {}
   }
 
   // ---------------- 手动推演界面渲染 ----------------
@@ -1425,9 +1686,11 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
       let bestCard = undefined;
       if (suggestion?.plays) {
         for (const p of suggestion.plays) expByCard.set(p.card, p.mean);
-        bestCard = suggestion.best?.card;
-        const bestLabel = bestCard == null ? '跳过回合' : cardNameById(st[S.cardMap][bestCard]?.id, st[S.cardMap][bestCard]?.level);
-        host.append(el('p', `AI 推荐：${bestLabel}（预期终局 ${numFmt.format(Math.round(suggestion.best.mean))} 分）`, 'manual-recommend'));
+        if (suggestion.best && Number.isFinite(Number(suggestion.best.mean))) {
+          bestCard = suggestion.best.card;
+          const bestLabel = bestCard == null ? '跳过回合' : cardNameById(st[S.cardMap][bestCard]?.id, st[S.cardMap][bestCard]?.level);
+          host.append(el('p', `AI 推荐：${bestLabel}（预期终局 ${numFmt.format(Math.round(suggestion.best.mean))} 分）`, 'manual-recommend'));
+        }
       }
 
       const handGrid = el('div', '', 'manual-hand-grid');

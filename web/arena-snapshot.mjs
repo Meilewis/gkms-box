@@ -8,7 +8,7 @@ const VALID_CARD_SLOTS = [5, 6];
 const MAX_CUSTOMIZATION_LEVEL_SUM = 3;
 const isInt = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max;
 const tuple = (value, length, validate) => Array.isArray(value) && value.length === length && value.every(validate);
-const safeName = (name) => typeof name === 'string' && name.length <= 100 && !/[\u0000-\u001f\u007f]/.test(name);
+const safeName = (name) => typeof name === 'string' && name.length <= 100 && !/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(name);
 
 function normalizeCustomizationSlot(raw, cardId) {
   if (raw == null) return {};
@@ -67,15 +67,16 @@ export function normalizeSnapshot(input) {
   if (version !== 1 || !loadout || !result || !stage) return null;
   const { stageId, params, supportBonus, pItemIds, skillCardIdGroups, customizationGroups } = loadout;
   if (!isInt(stageId, 1, 100000) || !tuple(params, 4, (n, i) => i === 3 ? isInt(n, 1, 999) : isInt(n, 0, 99999)) ||
-      !Number.isFinite(supportBonus) || supportBonus < 0 || supportBonus > 1 ||
-      !isInt(stage.season, 1, 1000) || !isInt(stage.stage, 1, 20)) return null;
+      !Number.isFinite(supportBonus) || supportBonus < 0 || supportBonus > 2 ||
+      !isInt(stage.season, 1, 999) || !isInt(stage.stage, 1, 20)) return null;
+  const normSupportBonus = Math.round(supportBonus * 1000) / 1000 || 0;
   if (!Array.isArray(skillCardIdGroups) || skillCardIdGroups.length !== 2 || !Array.isArray(skillCardIdGroups[0])) return null;
   const cardSlots = skillCardIdGroups[0].length;
   if (!VALID_CARD_SLOTS.includes(cardSlots)) return null;
   const slotCounts = [P_ITEM_SLOTS, cardSlots, cardSlots];
   const groups = [pItemIds, ...skillCardIdGroups];
   if (!tuple(groups, 3, (group, i) => tuple(group, slotCounts[i], n => isInt(n, 0, 100000))) ||
-      !tuple(names, 3, (group, i) => tuple(group, slotCounts[i], (name, j) => safeName(name) && Boolean(name) === Boolean(groups[i][j])))) return null;
+      !tuple(names, 3, (group, i) => tuple(group, slotCounts[i], (name, j) => safeName(name) && Boolean(name.trim()) === Boolean(groups[i][j])))) return null;
   const normCust = normalizeCustomizationGroups(customizationGroups, skillCardIdGroups);
   if (!normCust.ok) return null;
   const { min, max, width, bins, mean, median, runs, seed, revision } = result;
@@ -85,7 +86,7 @@ export function normalizeSnapshot(input) {
       !tuple(bins, 12, n => isInt(n, 0, runs)) || bins.reduce((sum, n) => sum + n, 0) !== runs) return null;
   const maxBin = Math.floor((max - min) / width);
   if (!bins[0] || !bins[maxBin] || bins.slice(maxBin + 1).some(Boolean)) return null;
-  const normalizedLoadout = { stageId, params, supportBonus, pItemIds, skillCardIdGroups };
+  const normalizedLoadout = { stageId, params, supportBonus: normSupportBonus, pItemIds, skillCardIdGroups };
   if (normCust.groups) normalizedLoadout.customizationGroups = normCust.groups;
   return {
     version, stage: { season: stage.season, stage: stage.stage },

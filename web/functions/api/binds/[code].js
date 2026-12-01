@@ -1,6 +1,6 @@
 /**
  * Cloudflare Pages Functions: GET /api/binds/:code
- * 按 9 位短码 (g########) 读取存入 BOX_BINDS KV 的玩家 BOX 数据。
+ * 按 9 位短码 (g########) 读取存入 KV 的玩家 BOX 数据。
  */
 
 const SHORT_CODE_RE = /^g\d{8}$/i;
@@ -12,12 +12,23 @@ function jsonResponse(body, status = 200, extraHeaders = {}) {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
       ...extraHeaders,
     },
   });
+}
+
+function isOriginAllowed(request) {
+  if (!request || !request.headers || typeof request.headers.get !== 'function') return true;
+  const origin = request.headers.get('origin');
+  if (!origin) return true;
+  try {
+    return origin === new URL(request.url).origin;
+  } catch {
+    return false;
+  }
 }
 
 function getClientIp(request) {
@@ -26,11 +37,6 @@ function getClientIp(request) {
   }
   const cfIp = request.headers.get('cf-connecting-ip');
   if (cfIp && cfIp.trim()) return cfIp.trim();
-  const xff = request.headers.get('x-forwarded-for');
-  if (xff) {
-    const first = xff.split(',')[0].trim();
-    if (first) return first;
-  }
   return 'unknown';
 }
 
@@ -40,6 +46,7 @@ async function checkRateLimit(request, scope, limit) {
   }
   try {
     const ip = getClientIp(request);
+    if (ip === 'unknown') return { allowed: true };
     const nowSec = Math.floor(Date.now() / 1000);
     const bucket = Math.floor(nowSec / RATE_WINDOW_SECONDS);
     const retryAfter = Math.max(1, RATE_WINDOW_SECONDS - (nowSec % RATE_WINDOW_SECONDS));
@@ -71,14 +78,19 @@ async function checkRateLimit(request, scope, limit) {
   }
 }
 
-export async function onRequestOptions() {
+export async function onRequestOptions(context) {
+  const request = context && context.request;
+  if (!isOriginAllowed(request)) {
+    return new Response(null, { status: 403 });
+  }
   return new Response(null, {
     status: 204,
     headers: {
-      'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type',
       'Access-Control-Max-Age': '86400',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
     },
   });
 }
@@ -86,9 +98,13 @@ export async function onRequestOptions() {
 export async function onRequestGet(context) {
   const { request, params, env } = context;
 
+  if (!isOriginAllowed(request)) {
+    return jsonResponse({ error: 'FORBIDDEN_ORIGIN', message: '禁止跨站查询短码' }, 403);
+  }
+
   if (!env || !env.BOX_BINDS) {
     return jsonResponse(
-      { error: 'KV_NOT_CONFIGURED', message: '尚未绑定 BOX_BINDS KV 存储' },
+      { error: 'KV_NOT_CONFIGURED', message: '短码云端存储服务暂未启用' },
       503
     );
   }
@@ -98,10 +114,7 @@ export async function onRequestGet(context) {
     return jsonResponse(
       { error: 'RATE_LIMITED', message: '查询短码过于频繁，请稍后再试' },
       429,
-      {
-        'Retry-After': String(rl.retryAfter || RATE_WINDOW_SECONDS),
-        'Cache-Control': 'no-store',
-      }
+      { 'Retry-After': String(rl.retryAfter || RATE_WINDOW_SECONDS) }
     );
   }
 
@@ -114,12 +127,19 @@ export async function onRequestGet(context) {
   }
 
   const code = rawCode.toLowerCase();
-  const value = await env.BOX_BINDS.get(code);
+  let value;
+  try {
+    value = await env.BOX_BINDS.get(code);
+  } catch {
+    return jsonResponse(
+      { error: 'STORAGE_UNAVAILABLE', message: '短码存储服务暂时不可用，请稍后重试' },
+      503
+    );
+  }
   if (value === null) {
     return jsonResponse(
       { error: 'NOT_FOUND', message: `未找到短码 ${code} 对应的 BOX 数据` },
-      404,
-      { 'Cache-Control': 'public, max-age=60' }
+      404
     );
   }
 
@@ -131,6 +151,6 @@ export async function onRequestGet(context) {
   }
 
   return jsonResponse(parsed, 200, {
-    'Cache-Control': 'public, max-age=60',
+    'Cache-Control': 'public, max-age=300',
   });
 }

@@ -235,28 +235,55 @@ function createMockCacheStorage() {
 }
 
 test('Cloudflare Pages Functions /api/binds 完整读写、TTL、幂等去重、大小限制与限流', async () => {
-  // 1. 未配置 KV 时返回 503
+  const jsonHeaders = { 'Content-Type': 'application/json' };
+
+  // 1. 未配置 KV 时返回 503，且不泄露内部绑定名
   const noKvRes = await bindsIndexMod.onRequestPost({
     request: new Request('https://box.example.com/api/binds', {
       method: 'POST',
+      headers: jsonHeaders,
       body: JSON.stringify({ box: 'My0wLTQ=' }),
     }),
     env: {},
   });
   assert.equal(noKvRes.status, 503);
+  assert.ok(!(await noKvRes.text()).includes('BOX_BINDS'));
 
   const kv = createMockKv();
   const cEnc = WebCodec.encodeCidolBox(['shro-3-000', 'ttmr-3-000']);
+
+  // 1b. 非 JSON Content-Type 返回 415，跨站 Origin 返回 403
+  const badCtRes = await bindsIndexMod.onRequestPost({
+    request: new Request('https://box.example.com/api/binds', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify({ box: 'My0wLTQ=' }),
+    }),
+    env: { BOX_BINDS: kv },
+  });
+  assert.equal(badCtRes.status, 415);
+
+  const badOriginRes = await bindsIndexMod.onRequestPost({
+    request: new Request('https://box.example.com/api/binds', {
+      method: 'POST',
+      headers: { ...jsonHeaders, Origin: 'https://evil.example.com' },
+      body: JSON.stringify({ box: 'My0wLTQ=' }),
+    }),
+    env: { BOX_BINDS: kv },
+  });
+  assert.equal(badOriginRes.status, 403);
 
   // 2. 正常写入短码并返回 201，且携带 180 天 expirationTtl
   const postRes = await bindsIndexMod.onRequestPost({
     request: new Request('https://box.example.com/api/binds', {
       method: 'POST',
+      headers: { ...jsonHeaders, Origin: 'https://box.example.com' },
       body: JSON.stringify({ box: 'My0wLTQ=', cidol: cEnc }),
     }),
     env: { BOX_BINDS: kv },
   });
   assert.equal(postRes.status, 201);
+  assert.equal(postRes.headers.get('x-content-type-options'), 'nosniff');
   const created = await postRes.json();
   assert.match(created.code, /^g\d{8}$/);
   assert.equal(created.box_count, 1);
@@ -265,11 +292,13 @@ test('Cloudflare Pages Functions /api/binds 完整读写、TTL、幂等去重、
   assert.equal(kv.putCalls[0].options?.expirationTtl, 180 * 24 * 3600);
   assert.equal(kv.putCalls[1].options?.expirationTtl, 180 * 24 * 3600);
 
-  // 3. 幂等去重：相同 payload 第二次 POST 返回 200 + 相同 code + reused: true，不增加 KV 写入
+  // 3. 幂等去重：相同 payload（含乱序/重复编码规范化后）第二次 POST 返回 200 + 相同 code + reused: true
+  const dupBox = Buffer.from('3-0-4,3-0-4').toString('base64');
   const dupRes = await bindsIndexMod.onRequestPost({
     request: new Request('https://box.example.com/api/binds', {
       method: 'POST',
-      body: JSON.stringify({ box: ` ${'My0wLTQ='} `, cidol: cEnc }),
+      headers: jsonHeaders,
+      body: JSON.stringify({ box: ` ${dupBox} `, cidol: cEnc }),
     }),
     env: { BOX_BINDS: kv },
   });
@@ -286,29 +315,40 @@ test('Cloudflare Pages Functions /api/binds 完整读写、TTL、幂等去重、
     env: { BOX_BINDS: kv },
   });
   assert.equal(getOk.status, 200);
+  assert.equal(getOk.headers.get('x-content-type-options'), 'nosniff');
   const loaded = await getOk.json();
   assert.equal(loaded.box, 'My0wLTQ=');
   assert.equal(loaded.cidol, cEnc);
 
-  // 5. 查询不存在返回 404（带缓存头），非法码返回 400
+  // 5. 查询不存在返回 404（no-store 防负缓存击穿），非法码返回 400
   const get404 = await bindsCodeMod.onRequestGet({
     request: new Request('https://box.example.com/api/binds/g00000000'),
     params: { code: 'g00000000' },
     env: { BOX_BINDS: kv },
   });
   assert.equal(get404.status, 404);
-  assert.equal(get404.headers.get('cache-control'), 'public, max-age=60');
+  assert.equal(get404.headers.get('cache-control'), 'no-store');
 
   const get400 = await bindsCodeMod.onRequestGet({
+    request: new Request('https://box.example.com/api/binds/badcode'),
     params: { code: 'badcode' },
     env: { BOX_BINDS: kv },
   });
   assert.equal(get400.status, 400);
 
-  // 6. null / 数组 / 非字符串字段 / 非法条目截断 -> 400
+  // 5b. KV 读异常返回 503
+  const brokenKv = { async get() { throw new Error('kv down'); }, async put() { throw new Error('kv down'); } };
+  const get503 = await bindsCodeMod.onRequestGet({
+    request: new Request(`https://box.example.com/api/binds/${created.code}`),
+    params: { code: created.code },
+    env: { BOX_BINDS: brokenKv },
+  });
+  assert.equal(get503.status, 503);
+
+  // 6. null / 数组 / 非字符串字段 / 非法条目（不回显用户解码明文） -> 400
   for (const invalidBody of ['null', '[]', JSON.stringify({ box: 123, cidol: '' })]) {
     const r = await bindsIndexMod.onRequestPost({
-      request: new Request('https://box.example.com/api/binds', { method: 'POST', body: invalidBody }),
+      request: new Request('https://box.example.com/api/binds', { method: 'POST', headers: jsonHeaders, body: invalidBody }),
       env: { BOX_BINDS: kv },
     });
     assert.equal(r.status, 400, `body=${invalidBody} 应返回 400`);
@@ -318,20 +358,22 @@ test('Cloudflare Pages Functions /api/binds 完整读写、TTL、幂等去重、
   const longBadRes = await bindsIndexMod.onRequestPost({
     request: new Request('https://box.example.com/api/binds', {
       method: 'POST',
+      headers: jsonHeaders,
       body: JSON.stringify({ box: Buffer.from(longBadItem).toString('base64') }),
     }),
     env: { BOX_BINDS: kv },
   });
   assert.equal(longBadRes.status, 400);
   const longBadJson = await longBadRes.json();
-  assert.ok(longBadJson.message.includes('…'), '超 40 字非法条目回显应截断');
+  assert.ok(!longBadJson.message.includes('bad_'), '非法条目报错不得回显用户解码明文');
   assert.ok(longBadJson.message.length < 60);
 
   // 7. Content-Length > 65536 前置返回 413，且不会调用 request.text()
   let readCalled = false;
   const header413 = await bindsIndexMod.onRequestPost({
     request: {
-      headers: new Headers({ 'content-length': '70000', 'cf-connecting-ip': '203.0.113.10' }),
+      url: 'https://box.example.com/api/binds',
+      headers: new Headers({ 'content-type': 'application/json', 'content-length': '70000', 'cf-connecting-ip': '203.0.113.10' }),
       async text() {
         readCalled = true;
         return '{}';
@@ -346,6 +388,7 @@ test('Cloudflare Pages Functions /api/binds 完整读写、TTL、幂等去重、
   const bigBodyRes = await bindsIndexMod.onRequestPost({
     request: new Request('https://box.example.com/api/binds', {
       method: 'POST',
+      headers: jsonHeaders,
       body: JSON.stringify({ box: 'A'.repeat(66000) }),
     }),
     env: { BOX_BINDS: kv },
@@ -364,7 +407,7 @@ test('Cloudflare Pages Functions /api/binds 完整读写、TTL、幂等去重、
       const okPost = await bindsIndexMod.onRequestPost({
         request: new Request('https://box.example.com/api/binds', {
           method: 'POST',
-          headers: { 'cf-connecting-ip': '198.51.100.5' },
+          headers: { ...jsonHeaders, 'cf-connecting-ip': '198.51.100.5' },
           body: JSON.stringify({ box: 'My0wLTQ=', cidol: cEnc }),
         }),
         env: { BOX_BINDS: kv },
@@ -374,7 +417,7 @@ test('Cloudflare Pages Functions /api/binds 完整读写、TTL、幂等去重、
     const post429 = await bindsIndexMod.onRequestPost({
       request: new Request('https://box.example.com/api/binds', {
         method: 'POST',
-        headers: { 'cf-connecting-ip': '198.51.100.5' },
+        headers: { ...jsonHeaders, 'cf-connecting-ip': '198.51.100.5' },
         body: JSON.stringify({ box: 'My0wLTQ=', cidol: cEnc }),
       }),
       env: { BOX_BINDS: kv },

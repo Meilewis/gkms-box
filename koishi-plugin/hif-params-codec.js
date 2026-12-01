@@ -118,7 +118,10 @@
   }
 
   function normalizeValue(spec, rawVal) {
-    if (rawVal === '' || rawVal === null || rawVal === undefined) {
+    if (rawVal === null || rawVal === undefined) {
+      return { ok: false, error: `参数「${spec.label}」数值不能为空` };
+    }
+    if (typeof rawVal === 'string' && rawVal.trim() === '') {
       return { ok: false, error: `参数「${spec.label}」数值不能为空` };
     }
     const num = typeof rawVal === 'number' ? rawVal : Number(String(rawVal).trim());
@@ -129,19 +132,21 @@
       if (!Number.isInteger(num)) {
         return { ok: false, error: `参数「${spec.label}」必须为整数` };
       }
-      if (num < spec.min || num > spec.max) {
+      const cleanInt = num === 0 ? 0 : num;
+      if (cleanInt < spec.min || cleanInt > spec.max) {
         return { ok: false, error: `参数「${spec.label}」须在 ${spec.min}~${spec.max} 之间` };
       }
-      return { ok: true, value: num };
+      return { ok: true, value: cleanInt };
     }
     const val = round2(num);
     if (Math.abs(val - num) > 1e-6) {
       return { ok: false, error: `参数「${spec.label}」最多保留 2 位小数` };
     }
-    if (val < spec.min || val > spec.max) {
+    const cleanVal = val === 0 ? 0 : val;
+    if (cleanVal < spec.min || cleanVal > spec.max) {
       return { ok: false, error: `参数「${spec.label}」须在 ${spec.min}~${spec.max} 之间` };
     }
-    return { ok: true, value: val };
+    return { ok: true, value: cleanVal };
   }
 
   function toBase64UrlAscii(str) {
@@ -279,15 +284,15 @@
     for (const entry of entries) {
       const m = ENTRY_KV_RE.exec(entry);
       if (!m) {
-        return { ok: false, error: `参数条目格式无效: ${entry}` };
+        return { ok: false, error: '参数条目格式无效' };
       }
       const key = m[1];
       const rawNumStr = m[2];
       if (!hasOwn(PARAM_SPECS, key)) {
-        return { ok: false, error: `未知参数项: ${key}` };
+        return { ok: false, error: '包含未知参数项' };
       }
       if (seen.has(key)) {
-        return { ok: false, error: `重复参数项: ${key}` };
+        return { ok: false, error: '包含重复参数项' };
       }
       seen.add(key);
 
@@ -307,10 +312,6 @@
         overrides[key] = norm.value;
         changedKeys.push(key);
       }
-    }
-
-    if (changedKeys.length === 0) {
-      return { ok: false, error: '参数代码未包含任何与默认值不同的修改' };
     }
 
     const canonicalCode = encodeHifParams(fullParams);

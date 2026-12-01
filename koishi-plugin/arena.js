@@ -5,6 +5,7 @@ const { CODE_PATTERN, MAX_SNAPSHOT_BYTES, normalizeSnapshot, countCustomizations
 const COLLECTION = 'gkms_arena_recommendation';
 const IMAGE_BASE = 'https://gkimg.ris.moe';
 const ICON_CACHE_MAX = 300;
+const ICON_FAIL_TTL_MS = 5 * 60 * 1000;
 const META_CACHE_TTL_MS = 5 * 60 * 1000;
 const format = n => Number(n).toLocaleString('zh-CN');
 const stageName = stage => '第 ' + stage.season + ' 赛季 · 第 ' + stage.stage + ' 舞台';
@@ -31,7 +32,10 @@ function safeParseSnapshot(raw) {
 }
 
 async function boundedBody(response, limit) {
-  if (!response.body || Number(response.headers.get('content-length')) > limit) throw new Error('响应过大或为空');
+  if (!response.body || Number(response.headers.get('content-length')) > limit) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error('响应过大或为空');
+  }
   const reader = response.body.getReader();
   const chunks = [];
   let size = 0;
@@ -41,11 +45,14 @@ async function boundedBody(response, limit) {
       if (done) break;
       size += value.byteLength;
       if (size > limit) {
-        await reader.cancel();
+        await reader.cancel().catch(() => {});
         throw new Error('响应过大');
       }
       chunks.push(value);
     }
+  } catch (err) {
+    await reader.cancel().catch(() => {});
+    throw err;
   } finally {
     reader.releaseLock();
   }
@@ -61,13 +68,15 @@ async function fetchIconDataUri(id, isItem) {
       const response = await fetch(IMAGE_BASE + '/' + type + '/icons/' + name + '.webp', {
         redirect: 'error', signal: AbortSignal.timeout(2500),
       });
-      if (response.ok && response.headers.get('content-type')?.split(';')[0] === 'image/webp') {
+      const mime = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (response.ok && mime === 'image/webp') {
         const body = await boundedBody(response, 64 * 1024);
         if (body.toString('ascii', 0, 4) === 'RIFF' && body.toString('ascii', 8, 12) === 'WEBP') {
           return 'data:image/webp;base64,' + body.toString('base64');
         }
+      } else {
+        await response.body?.cancel().catch(() => {});
       }
-      await response.body?.cancel().catch(() => {});
     } catch {
       // 上游图标不可用时保留卡片文字标识
     }
@@ -77,6 +86,7 @@ async function fetchIconDataUri(id, isItem) {
 
 function createIconLoader() {
   const cached = new Map();
+  const failed = new Map();
   const pending = new Map();
   return async function readIcon(id, isItem) {
     if (!id) return '';
@@ -87,19 +97,32 @@ function createIconLoader() {
       cached.set(key, hit);
       return hit;
     }
+    const failUntil = failed.get(key);
+    if (failUntil) {
+      if (Date.now() < failUntil) return '';
+      failed.delete(key);
+    }
     if (pending.has(key)) return pending.get(key);
     const task = fetchIconDataUri(id, isItem).then((dataUri) => {
       pending.delete(key);
       if (dataUri) {
+        failed.delete(key);
         cached.set(key, dataUri);
         if (cached.size > ICON_CACHE_MAX) {
           const oldest = cached.keys().next().value;
           cached.delete(oldest);
         }
+      } else {
+        failed.set(key, Date.now() + ICON_FAIL_TTL_MS);
+        if (failed.size > ICON_CACHE_MAX) {
+          const oldest = failed.keys().next().value;
+          failed.delete(oldest);
+        }
       }
       return dataUri;
     }, () => {
       pending.delete(key);
+      failed.set(key, Date.now() + ICON_FAIL_TTL_MS);
       return '';
     });
     pending.set(key, task);
@@ -153,7 +176,9 @@ function parseArenaCommand(text) {
   return /^竞技场\s*(出图|推荐(?:添加|移除)?)(?:\s+([^\s]+))?$/i.exec(text);
 }
 
-function installArena(ctx, config, { canTriggerInSession, isAdminSession, textReply, imageReply, renderer, logger, getPendingCount }) {
+function installArena(ctx, config, {
+  canTriggerInSession, isAdminSession, textReply, imageReply, renderer, logger, getPendingCount, acquireRenderCooldown,
+}) {
   ctx.model.extend(COLLECTION, {
     key: 'string', scope: 'string', code: 'string', season: 'unsigned',
     addedAt: 'timestamp', snapshot: 'text',
@@ -167,9 +192,20 @@ function installArena(ctx, config, { canTriggerInSession, isAdminSession, textRe
   let inFlight = 0;
 
   async function fetchJson(path, max = MAX_SNAPSHOT_BYTES) {
+    if (!base) {
+      const err = new Error('竞技场网页地址尚未配置。');
+      err.userFacing = true;
+      throw err;
+    }
     const response = await fetch(base + path, { signal: AbortSignal.timeout(8000), headers: { Accept: 'application/json' } });
-    if (response.status === 404) return null;
-    if (!response.ok) throw new Error('竞技场服务暂不可用');
+    if (response.status === 404) {
+      await response.body?.cancel().catch(() => {});
+      return null;
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error('竞技场服务暂不可用');
+    }
     return JSON.parse((await boundedBody(response, max)).toString('utf8'));
   }
 
@@ -188,7 +224,7 @@ function installArena(ctx, config, { canTriggerInSession, isAdminSession, textRe
   }
 
   logger.info?.('竞技场出图和群推荐指令已注册');
-  return async (session, next, match) => {
+  const handler = async (session, next, match) => {
     if (!canTriggerInSession(config, session)) return next();
     const action = match[1];
     const value = (match[2] || '').toLowerCase();
@@ -198,7 +234,6 @@ function installArena(ctx, config, { canTriggerInSession, isAdminSession, textRe
     if (action !== '出图' && !scope) return textReply('竞技场推荐请在对应群里使用。');
     if (action === '推荐' && value && !/^\d{1,3}$/.test(value)) return textReply('用法：竞技场推荐 [赛季号]');
     if (action !== '推荐' && !CODE_PATTERN.test(value)) return textReply('请输入竞技场短码，例如 a0123456789。');
-    if (!base) return textReply('竞技场网页地址尚未配置。');
 
     const key = JSON.stringify([scope, value]);
     try {
@@ -226,7 +261,7 @@ function installArena(ctx, config, { canTriggerInSession, isAdminSession, textRe
       }
       if (action === '推荐添加') {
         const [row] = await ctx.database.get(COLLECTION, { key });
-        if (row) return textReply('这套编成已在本群推荐列表。');
+        if (row && safeParseSnapshot(row.snapshot)) return textReply('这套编成已在本群推荐列表。');
         const snapshot = await fetchSnapshot(value);
         if (!snapshot) return textReply('未找到有效的竞技场短码。');
         await ctx.database.upsert(COLLECTION, [{
@@ -237,9 +272,17 @@ function installArena(ctx, config, { canTriggerInSession, isAdminSession, textRe
       if (!ctx.puppeteer || typeof ctx.puppeteer.page !== 'function') {
         return textReply('当前未启用 Puppeteer 渲染服务，暂无法生成竞技场结果图。');
       }
+      const cooldown = typeof acquireRenderCooldown === 'function' ? acquireRenderCooldown(session) : null;
+      if (cooldown && !cooldown.ok) {
+        return textReply(`出图正在冷却中，请 ${cooldown.remainSeconds} 秒后再试。`);
+      }
       const pending = typeof getPendingCount === 'function' ? getPendingCount() : renderer.getPendingRenderCount();
-      if (inFlight >= 2 || pending >= 4) return textReply('出图队列已满，请稍后再试。');
+      if (inFlight >= 2 || pending >= 4) {
+        cooldown?.release?.();
+        return textReply('出图队列已满，请稍后再试。');
+      }
       inFlight++;
+      let keepCooldown = false;
       try {
         const [row] = scope ? await ctx.database.get(COLLECTION, { key }) : [];
         const snapshot = row ? (safeParseSnapshot(row.snapshot) || await fetchSnapshot(value)) : await fetchSnapshot(value);
@@ -248,16 +291,25 @@ function installArena(ctx, config, { canTriggerInSession, isAdminSession, textRe
           getPage: () => ctx.puppeteer.page(),
           html: await resultHtml(snapshot, value, renderer.escapeHtml, readIcon),
         });
-        if (!rendered?.buffer || rendered.oversized) return textReply('结果图暂时无法生成。');
+        if (!rendered?.buffer || rendered.oversized) {
+          keepCooldown = Boolean(rendered?.oversized);
+          return textReply('结果图暂时无法生成。');
+        }
+        keepCooldown = true;
+        cooldown?.commit?.();
         return imageReply(Buffer.from(rendered.buffer), value);
       } finally {
         inFlight--;
+        if (!keepCooldown) cooldown?.release?.();
       }
     } catch (error) {
+      if (error && error.userFacing) return textReply(error.message);
       logger.warn('竞技场指令失败：%s', error.message);
       return textReply('竞技场服务暂不可用，请稍后再试。');
     }
   };
+  handler.getInFlightCount = () => inFlight;
+  return handler;
 }
 
 module.exports = { installArena, parseArenaCommand };

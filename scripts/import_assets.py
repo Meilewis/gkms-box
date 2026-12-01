@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import sys
 import unicodedata
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
@@ -181,11 +183,35 @@ def rebuild_manifest(target_dir: Path) -> Dict[str, object]:
     }
     data_dir = target_dir / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
-    (data_dir / "asset-manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    manifest_path = data_dir / "asset-manifest.json"
+    tmp_path = data_dir / f".asset-manifest.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        tmp_path.write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        os.replace(tmp_path, manifest_path)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
     return manifest
+
+
+def _atomic_write_bytes(dest: Path, data: bytes) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = dest.parent / f".{dest.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        tmp_path.write_bytes(data)
+        os.replace(tmp_path, dest)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
 
 
 def import_assets(
@@ -197,47 +223,101 @@ def import_assets(
     clean: bool = False,
     manifest_only: bool = False,
 ) -> Dict[str, int]:
-    stats = {"scanned": 0, "supportImported": 0, "cidolImported": 0, "skipped": 0}
-
-    if clean and not manifest_only:
-        for td in target_dirs:
-            for sub in ("cards", "cidol"):
-                p = td / "assets" / sub
-                if p.exists():
-                    shutil.rmtree(p)
-
-    for td in target_dirs:
-        (td / "assets" / "cards").mkdir(parents=True, exist_ok=True)
-        (td / "assets" / "cidol").mkdir(parents=True, exist_ok=True)
-
-    root_dir = Path(__file__).resolve().parent.parent
-    name_index = build_name_index(target_dirs + [root_dir / "web" / "public", root_dir / "koishi-plugin"])
+    stats = {"scanned": 0, "supportImported": 0, "cidolImported": 0, "skipped": 0, "failed": 0}
 
     if not manifest_only:
         if source_dir is None or not source_dir.is_dir():
             raise FileNotFoundError(f"图片源目录不存在: {source_dir}")
 
-        for src in sorted(source_dir.rglob("*")):
-            if not src.is_file() or src.suffix.lower() not in IMAGE_EXTS:
-                continue
-            stats["scanned"] += 1
-            classified = classify_image_name(src.stem, name_index=name_index)
-            if not classified:
-                stats["skipped"] += 1
-                continue
+    root_dir = Path(__file__).resolve().parent.parent
+    name_index = build_name_index(target_dirs + [root_dir / "web" / "public", root_dir / "koishi-plugin"])
 
-            kind, rel_path = classified
-            if kind == "support":
-                webp_bytes = resize_and_encode_webp(src, max_width=max_card_width, max_height=0, quality=quality)
-                stats["supportImported"] += 1
+    if not manifest_only:
+        tag = f"{os.getpid()}_{uuid.uuid4().hex[:8]}"
+        staging_roots: Dict[Path, Path] = {}
+        try:
+            if clean:
+                for td in target_dirs:
+                    assets_dir = td / "assets"
+                    assets_dir.mkdir(parents=True, exist_ok=True)
+                    stage_dir = assets_dir / f".staging_{tag}"
+                    (stage_dir / "cards").mkdir(parents=True, exist_ok=True)
+                    (stage_dir / "cidol").mkdir(parents=True, exist_ok=True)
+                    staging_roots[td] = stage_dir
             else:
-                webp_bytes = resize_and_encode_webp(src, max_width=0, max_height=max_cidol_height, quality=quality)
-                stats["cidolImported"] += 1
+                for td in target_dirs:
+                    (td / "assets" / "cards").mkdir(parents=True, exist_ok=True)
+                    (td / "assets" / "cidol").mkdir(parents=True, exist_ok=True)
 
-            for td in target_dirs:
-                dest = td / "assets" / rel_path
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(webp_bytes)
+            assert source_dir is not None
+            for src in sorted(source_dir.rglob("*")):
+                if not src.is_file() or src.suffix.lower() not in IMAGE_EXTS:
+                    continue
+                stats["scanned"] += 1
+                classified = classify_image_name(src.stem, name_index=name_index)
+                if not classified:
+                    stats["skipped"] += 1
+                    continue
+
+                kind, rel_path = classified
+                try:
+                    if kind == "support":
+                        webp_bytes = resize_and_encode_webp(src, max_width=max_card_width, max_height=0, quality=quality)
+                    else:
+                        webp_bytes = resize_and_encode_webp(src, max_width=0, max_height=max_cidol_height, quality=quality)
+                except Exception as exc:
+                    stats["failed"] += 1
+                    print(f"[import_assets][WARN] 跳过损坏图片 {src.name}: {exc}", file=sys.stderr)
+                    continue
+
+                if kind == "support":
+                    stats["supportImported"] += 1
+                else:
+                    stats["cidolImported"] += 1
+
+                for td in target_dirs:
+                    base = staging_roots[td] if clean else (td / "assets")
+                    _atomic_write_bytes(base / rel_path, webp_bytes)
+
+            if clean:
+                if stats["supportImported"] + stats["cidolImported"] == 0:
+                    raise RuntimeError("源目录未成功导入任何卡面，已中止 --clean 以保护现有资产。")
+                for td in target_dirs:
+                    assets_dir = td / "assets"
+                    stage_dir = staging_roots[td]
+                    swapped: List[Tuple[Path, Path | None]] = []
+                    try:
+                        for sub in ("cards", "cidol"):
+                            live_sub = assets_dir / sub
+                            stage_sub = stage_dir / sub
+                            old_sub = assets_dir / f".old_{sub}_{tag}"
+                            had_live = live_sub.exists()
+                            if had_live:
+                                os.replace(live_sub, old_sub)
+                            os.replace(stage_sub, live_sub)
+                            swapped.append((live_sub, old_sub if had_live else None))
+                    except Exception:
+                        for live_sub, old_sub in reversed(swapped):
+                            if live_sub.exists():
+                                shutil.rmtree(live_sub, ignore_errors=True)
+                            if old_sub is not None and old_sub.exists():
+                                try:
+                                    os.replace(old_sub, live_sub)
+                                except OSError:
+                                    pass
+                        raise
+                    else:
+                        for _, old_sub in swapped:
+                            if old_sub is not None and old_sub.exists():
+                                shutil.rmtree(old_sub, ignore_errors=True)
+        finally:
+            for stage_dir in staging_roots.values():
+                if stage_dir.exists():
+                    shutil.rmtree(stage_dir, ignore_errors=True)
+    else:
+        for td in target_dirs:
+            (td / "assets" / "cards").mkdir(parents=True, exist_ok=True)
+            (td / "assets" / "cidol").mkdir(parents=True, exist_ok=True)
 
     for td in target_dirs:
         man = rebuild_manifest(td)
@@ -288,7 +368,7 @@ def main() -> int:
     )
     print(
         f"[import_assets] 完成：扫描 {stats['scanned']} 张，"
-        f"导入 S卡 {stats['supportImported']} 张、P卡 {stats['cidolImported']} 张、跳过 {stats['skipped']} 张；"
+        f"导入 S卡 {stats['supportImported']} 张、P卡 {stats['cidolImported']} 张、跳过 {stats['skipped']} 张、失败 {stats.get('failed', 0)} 张；"
         f"清单现含 S卡 {stats.get('manifestCards', 0)} 张、P卡 {stats.get('manifestCidol', 0)} 组"
     )
     return 0

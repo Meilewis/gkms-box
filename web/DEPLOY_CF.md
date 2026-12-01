@@ -34,8 +34,8 @@ Cloudflare Pages 支持直接关联 **GitHub 私有仓库（Private）** 自动�
 4. 进入该 Pages 项目的 **设置（Settings） → 绑定（Bindings） → 添加**：
    - 类型选 **KV 命名空间**
    - **变量名称** 严格填写：`BOX_BINDS`
-   - **KV 命名空间** 选择第二步创建的 `gkms-box-binds`
-   - 分别在 **Production** 和 **Preview** 环境下保存。
+   - **KV 命名空间**：建议在 **Production** 与 **Preview** 分别绑定**独立**的 KV 命名空间（例如 `gkms-box-binds` 与 `gkms-box-binds-preview`），避免预览分支污染生产短码或消耗生产每日 KV 配额。
+   - **安全与配额建议**：建议在自定义域名的 **Security → WAF → Rate limiting rules** 中对 `/api/*`（尤其 `POST /api/binds` 与 `POST /api/snapshots`）配置边缘速率限制，作为 Pages Functions 内置限流之外的全局兜底防护。
 5. 进入 **自定义域（Custom domains） → 设置自定义域**：
    - 输入你想用的二级域名（如 `box.你的域名.com`），按提示确认后 Cloudflare 会自动配好 CNAME 和 HTTPS 证书。
 6. 进入 **部署（Deployments）** 点一次最新部署右侧的 **重试部署（Retry deployment）**，让 `BOX_BINDS` KV 绑定立即生效。

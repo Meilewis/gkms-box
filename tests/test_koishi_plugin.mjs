@@ -319,14 +319,15 @@ test('G-H1: 恶意 Base64 解码报错与恶意昵称一律输出为 text 元素
   const db = createMockDb();
   const ctx = createMockCtx(db);
 
-  // 1. 恶意 Base64 解码为 <at type="all"/> + 超长内容
+  // 1. 恶意 Base64 解码为 <at type="all"/> + 超长内容，报错须包装为 h.text 且严禁回显任何恶意明文
   const evilRaw = '<at type="all"/>' + 'A'.repeat(120);
   const evilB64 = Buffer.from(evilRaw).toString('base64');
   const { ret: bindRet, nextCalled } = await ctx.dispatch(createSession(`绑定 ${evilB64}`));
   assert.equal(nextCalled, false);
   assert.equal(bindRet.type, 'text', '绑定失败提示必须是 h.text 元素而非原始字符串');
   assert.ok(bindRet.attrs.content.includes('绑定失败：'));
-  assert.ok(bindRet.attrs.content.includes('…'), '超 80 字的错误内容应截断');
+  assert.ok(!bindRet.attrs.content.includes('<at'), '绑定失败提示不得回显恶意解码标签');
+  assert.ok(!bindRet.attrs.content.includes('AAAA'), '绑定失败提示不得回显超长用户明文');
   assert.ok(bindRet.attrs.content.length < 140);
 
   // 2. 先绑定成功，再构造超长恶意昵称查box（无图文字统计/失败兜底路径也均经 textReply）
@@ -364,10 +365,11 @@ test('G-M1: 闲聊「绑定 原神 1234」与单独「box」放行 next()；有�
   const db = createMockDb();
   const ctx = createMockCtx(db);
 
-  // 非法/普通聊天绑定应放行
+  // 非法/普通聊天绑定应放行（含纯数字 UID，防止抢占其他插件指令）
   assert.equal((await ctx.dispatch(createSession('绑定 原神 1234'))).nextCalled, true);
+  assert.equal((await ctx.dispatch(createSession('绑定 12345678'))).nextCalled, true);
   assert.equal((await ctx.dispatch(createSession('绑定身份证后无法解绑怎么办'))).nextCalled, true);
-  // 单独 box 应放行；绑定 / box帮助 触发帮助
+  // 单独 box 应放行；绑定 / box帮助 触发帮助且绝不含裸 http(s):// URL
   assert.equal((await ctx.dispatch(createSession('box'))).nextCalled, true);
   assert.equal((await ctx.dispatch(createSession('box 怎么用'))).nextCalled, true);
 
@@ -375,6 +377,11 @@ test('G-M1: 闲聊「绑定 原神 1234」与单独「box」放行 next()；有�
   assert.equal(helpRes.nextCalled, false);
   assert.equal(helpRes.ret.type, 'text');
   assert.match(helpRes.ret.attrs.content, /学园偶像大师 BOX 助手/);
+  assert.ok(!/https?:\/\//i.test(helpRes.ret.attrs.content), '帮助文案不得含裸 URL 防 QQ 拦截');
+
+  const emptyBindRes = await ctx.dispatch(createSession('绑定'));
+  assert.equal(emptyBindRes.nextCalled, false);
+  assert.ok(!/https?:\/\//i.test(emptyBindRes.ret.attrs.content), '缺参绑定引导不得含裸 URL 防 QQ 拦截');
 
   // 绑定My0wLTQ=（无空格）成功
   const sDirect = createSession('绑定My0wLTQ=');
