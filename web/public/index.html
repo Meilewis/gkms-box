@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>学园偶像大师 BOX 共享与绑定工具</title>
-  <link rel="stylesheet" href="./tokens.css?v=20261201-v8">
-  <link rel="stylesheet" href="./styles.css?v=20261201-v8">
+  <link rel="stylesheet" href="./tokens.css?v=20261202-v9">
+  <link rel="stylesheet" href="./styles.css?v=20261202-v9">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -100,8 +100,8 @@
     </footer>
   </div>
 
-  <!-- 导入弹窗 -->
-  <div id="importModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+  <!-- 导入弹窗（原生 <dialog> Top Layer） -->
+  <dialog id="importModal" class="native-modal" aria-labelledby="importModalTitle" closedby="any">
     <div class="modal-card glass-panel">
       <div class="modal-header">
         <h3 id="importModalTitle">导入 BOX 代码 / 短码</h3>
@@ -111,18 +111,18 @@
         <p class="modal-desc">
           支持粘贴 <strong>9 位短码</strong>（如 <code>g52396342</code>），也支持直接粘贴 <strong>S卡或 P卡 Base64 长码</strong>（会自动识别类型并覆盖对应分区）。
         </p>
-        <textarea id="importTextarea" class="import-textarea" rows="5" placeholder="粘贴 g12345678 或 Base64 字符串..."></textarea>
+        <textarea id="importTextarea" class="import-textarea" rows="5" placeholder="粘贴 g12345678 或 Base64 字符串..." autofocus></textarea>
         <div id="importError" class="modal-error hidden"></div>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-ghost" data-close-modal="importModal">取消</button>
-        <button id="btnConfirmImport" class="btn btn-primary">解析并导入</button>
+        <button class="btn btn-ghost" type="button" data-close-modal="importModal">取消</button>
+        <button id="btnConfirmImport" class="btn btn-primary" type="button">解析并导入</button>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- 截图导入支援卡弹窗 -->
-  <div id="screenshotModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="screenshotModalTitle">
+  <dialog id="screenshotModal" class="native-modal" aria-labelledby="screenshotModalTitle" closedby="any">
     <div class="modal-card modal-card-wide glass-panel">
       <div class="modal-header">
         <h3 id="screenshotModalTitle">📷 截图导入支援卡（S卡）</h3>
@@ -167,15 +167,15 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button id="btnClearShots" class="btn btn-ghost hidden">重新选图</button>
-        <button class="btn btn-ghost" data-close-modal="screenshotModal">取消</button>
-        <button id="btnConfirmShotImport" class="btn btn-primary" disabled>确认导入支援卡</button>
+        <button id="btnClearShots" class="btn btn-ghost hidden" type="button">重新选图</button>
+        <button class="btn btn-ghost" type="button" data-close-modal="screenshotModal">取消</button>
+        <button id="btnConfirmShotImport" class="btn btn-primary" type="button" disabled>确认导入支援卡</button>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- 汇总长图预览弹窗 -->
-  <div id="imageModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="imageModalTitle">
+  <dialog id="imageModal" class="native-modal" aria-labelledby="imageModalTitle" closedby="any">
     <div class="modal-card modal-card-wide glass-panel">
       <div class="modal-header">
         <h3 id="imageModalTitle">生成的汇总长图（手机端可长按保存）</h3>
@@ -188,14 +188,14 @@
         <img id="generatedPreviewImg" alt="BOX 汇总长图">
       </div>
     </div>
-  </div>
+  </dialog>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script src="./codec.js?v=20261201-v8"></script>
-  <script src="./hif-params-codec.js?v=20261201-v8"></script>
-  <script src="./canvas-export.js?v=20261201-v8"></script>
-  <script src="./screenshot-importer.js?v=20261201-v8"></script>
-  <script src="./app.js?v=20261201-v8"></script>
+  <script src="./codec.js?v=20261202-v9"></script>
+  <script src="./hif-params-codec.js?v=20261202-v9"></script>
+  <script src="./canvas-export.js?v=20261202-v9"></script>
+  <script src="./screenshot-importer.js?v=20261202-v9"></script>
+  <script src="./app.js?v=20261202-v9"></script>
 </body>
 </html>

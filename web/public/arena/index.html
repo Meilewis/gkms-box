@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>竞技场模拟器 · GKMS Box</title>
-  <link rel="stylesheet" href="../tokens.css?v=20261201-v8">
-  <link rel="stylesheet" href="./arena.css?v=20261201-v8">
-  <script type="module" src="./arena.js?v=20261201-v8"></script>
+  <link rel="stylesheet" href="../tokens.css?v=20261202-v9">
+  <link rel="stylesheet" href="./arena.css?v=20261202-v9">
+  <script type="module" src="./arena.js?v=20261202-v9"></script>
 </head>
 <body>
   <header class="top">
@@ -218,7 +218,7 @@
   </main>
 
   <!-- 弹窗 1：选卡/道具/饮料 + 自定义强化（加豆）合一弹窗 -->
-  <dialog id="picker">
+  <dialog id="picker" aria-labelledby="pickerTitle">
     <div class="heading">
       <div><h2 id="pickerTitle"></h2><span id="pickerCount" class="sub"></span></div>
       <button id="closePicker" class="secondary" type="button">关闭</button>
@@ -230,16 +230,16 @@
   </dialog>
 
   <!-- 弹窗 3：体力计算器 -->
-  <dialog id="staminaDialog">
+  <dialog id="staminaDialog" aria-labelledby="staminaDialogTitle">
     <div class="heading">
-      <h2>体力计算器</h2>
+      <h2 id="staminaDialogTitle">体力计算器</h2>
       <button id="closeStamina" class="secondary" type="button">关闭</button>
     </div>
     <div id="staminaBody" class="stamina-body"></div>
   </dialog>
 
   <!-- 弹窗 4：手动模式交互弹窗（选卡决策 / 校准手牌 / 校准数值） -->
-  <dialog id="manualModal">
+  <dialog id="manualModal" aria-labelledby="manualModalTitle">
     <div class="heading">
       <h2 id="manualModalTitle"></h2>
       <button id="closeManualModal" class="secondary" type="button">取消</button>
@@ -248,9 +248,9 @@
   </dialog>
 
   <!-- 弹窗 5：群聊出图预览 -->
-  <dialog id="imageDialog">
+  <dialog id="imageDialog" aria-labelledby="imageDialogTitle">
     <div class="heading">
-      <h2>群聊出图预览</h2>
+      <h2 id="imageDialogTitle">群聊出图预览</h2>
       <button id="closeImage" class="secondary" type="button">关闭</button>
     </div>
     <canvas id="resultImage" width="960" height="770" aria-label="竞技场结果图"></canvas>
@@ -258,10 +258,10 @@
   </dialog>
 
   <!-- 弹窗 6：历史记录与已保存卡组库 -->
-  <dialog id="deckLibDialog" class="deck-lib-dialog">
+  <dialog id="deckLibDialog" class="deck-lib-dialog" aria-labelledby="deckLibDialogTitle">
     <div class="heading">
       <div>
-        <h2>历史记录 &amp; 已保存卡组</h2>
+        <h2 id="deckLibDialogTitle">历史记录 &amp; 已保存卡组</h2>
         <span class="sub">随时浏览并载入曾用或收藏的编成，支持同标尺箱线图直观对比</span>
       </div>
       <button id="closeDeckLib" class="secondary" type="button">关闭</button>

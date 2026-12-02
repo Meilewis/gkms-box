@@ -12,7 +12,7 @@ import {
   loadCanvasIcon,
   normalizeCustObject,
   numFmt,
-} from './arena-i18n.js?v=20261201-v8';
+} from './arena-i18n.js?v=20261202-v9';
 
 const HISTORY_STORAGE_KEY = 'gkms-box.arena.history.v1';
 const SAVED_STORAGE_KEY = 'gkms-box.arena.saved.v1';
@@ -1743,7 +1743,7 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
     if (structured?.length) {
       host.append(el('h3', '本局出牌记录', 'manual-log-head'));
       const wrap = el('div', '', 'logs-turns');
-      for (const block of structured.slice().reverse()) {
+      for (const block of structured.toReversed()) {
         if (block.logType === 'turn') {
           const det = el('details', '', 'turn-block');
           det.open = true;

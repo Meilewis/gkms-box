@@ -52,9 +52,6 @@
     shotScannedFiles: 0,
     toastTimer: null,
     toastHideTimer: null,
-    modalTimers: new Map(),
-    modalRafs: new Map(),
-    modalTriggers: new Map(),
   };
 
   function el(id) {
@@ -65,83 +62,90 @@
     return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
-  function findFirstFocusable(container) {
-    const candidates = container.querySelectorAll(
-      'textarea, input:not([type="hidden"]):not([type="file"]), select, button, a[href], [tabindex]:not([tabindex="-1"])'
-    );
-    for (const node of candidates) {
-      if (node.disabled || node.classList.contains('hidden')) continue;
-      if (node.closest('.hidden')) continue;
-      return node;
+  let _supportsDisplayTransition;
+  function canTransitionDisplay() {
+    if (_supportsDisplayTransition !== undefined) return _supportsDisplayTransition;
+    if (!window.CSS?.supports?.('transition-behavior', 'allow-discrete') || !document.body) {
+      return false;
     }
-    return container.querySelector('button.modal-close');
+    const probe = document.createElement('div');
+    probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
+    document.body.appendChild(probe);
+    getComputedStyle(probe).display;
+    probe.style.display = 'none';
+    _supportsDisplayTransition = getComputedStyle(probe).display === 'block';
+    probe.remove();
+    return _supportsDisplayTransition;
   }
 
-  function openModal(id, focusTarget, triggerEl) {
-    const backdrop = el(id);
-    if (!backdrop) return;
-    const prevTimer = state.modalTimers.get(id);
-    if (prevTimer) {
-      clearTimeout(prevTimer);
-      state.modalTimers.delete(id);
-    }
-    const prevRaf = state.modalRafs.get(id);
-    if (prevRaf) {
-      cancelAnimationFrame(prevRaf);
-      state.modalRafs.delete(id);
-    }
-    const active = triggerEl || document.activeElement;
-    if (active && active !== document.body && !backdrop.contains(active) && !active.closest('.modal-backdrop.is-open')) {
-      state.modalTriggers.set(id, active);
-    }
-    backdrop.classList.remove('hidden', 'is-closing');
-    // 强制重排确保从初始帧平滑过渡
-    void backdrop.offsetWidth;
-    backdrop.classList.add('is-open');
-    const rafId = requestAnimationFrame(() => {
-      state.modalRafs.delete(id);
-      if (!backdrop.classList.contains('is-open')) return;
-      const target = focusTarget || findFirstFocusable(backdrop);
-      if (target && typeof target.focus === 'function') target.focus();
-    });
-    state.modalRafs.set(id, rafId);
+  function supportsTopLayerExit() {
+    return Boolean(window.CSS?.supports?.('overlay', 'auto') && canTransitionDisplay());
   }
 
-  function closeModal(id) {
-    const backdrop = el(id);
-    if (!backdrop || backdrop.classList.contains('hidden') || backdrop.classList.contains('is-closing')) return;
+  function openModal(id, focusTarget) {
+    const dialog = el(id);
+    if (!dialog) return;
+    dialog.removeAttribute('data-closing');
+    if (!dialog.open) {
+      dialog.showModal();
+    }
+    if (focusTarget && typeof focusTarget.focus === 'function') {
+      focusTarget.focus();
+    }
+  }
+
+  async function closeModal(id) {
+    const dialog = el(id);
+    if (!dialog || !dialog.open || dialog.hasAttribute('data-closing')) return;
     if (id === 'screenshotModal') {
       state.shotRunId += 1;
       state.shotBusy = false;
     }
-    const prevTimer = state.modalTimers.get(id);
-    if (prevTimer) {
-      clearTimeout(prevTimer);
-      state.modalTimers.delete(id);
-    }
-    const prevRaf = state.modalRafs.get(id);
-    if (prevRaf) {
-      cancelAnimationFrame(prevRaf);
-      state.modalRafs.delete(id);
-    }
-    const finish = () => {
-      backdrop.classList.remove('is-open', 'is-closing');
-      backdrop.classList.add('hidden');
-      state.modalTimers.delete(id);
-      const trigger = state.modalTriggers.get(id);
-      state.modalTriggers.delete(id);
-      const hasOtherOpen = document.querySelector('.modal-backdrop.is-open');
-      if (!hasOtherOpen && trigger && trigger.isConnected && typeof trigger.focus === 'function') {
-        trigger.focus();
+    if (!supportsTopLayerExit() && !isReducedMotion()) {
+      dialog.setAttribute('data-closing', '');
+      const animations = typeof dialog.getAnimations === 'function' ? dialog.getAnimations({ subtree: true }) : [];
+      if (animations.length > 0) {
+        await Promise.race([
+          Promise.allSettled(animations.map((a) => a.finished)),
+          new Promise((r) => setTimeout(r, 320)),
+        ]);
       }
-    };
-    if (isReducedMotion()) {
-      finish();
-      return;
+      if (!dialog.hasAttribute('data-closing')) return;
+      dialog.removeAttribute('data-closing');
     }
-    backdrop.classList.remove('is-open');
-    backdrop.classList.add('is-closing');
-    state.modalTimers.set(id, setTimeout(finish, 250));
+    if (dialog.open) dialog.close();
+  }
+
+  function wireNativeModals() {
+    const hasNativeClosedBy = 'closedBy' in HTMLDialogElement.prototype;
+    document.querySelectorAll('dialog.native-modal').forEach((dialog) => {
+      dialog.addEventListener('cancel', (e) => {
+        e.preventDefault();
+        closeModal(dialog.id);
+      });
+      dialog.addEventListener('close', () => {
+        dialog.removeAttribute('data-closing');
+        if (dialog.id === 'screenshotModal') {
+          state.shotRunId += 1;
+          state.shotBusy = false;
+        }
+      });
+      if (!hasNativeClosedBy && dialog.getAttribute('closedby') === 'any') {
+        const isOutsideCard = (e) => {
+          const card = dialog.querySelector('.modal-card') || dialog;
+          const r = card.getBoundingClientRect();
+          return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+        };
+        let pressedOutside = false;
+        dialog.addEventListener('pointerdown', (e) => {
+          pressedOutside = isOutsideCard(e);
+        });
+        dialog.addEventListener('pointerup', (e) => {
+          if (pressedOutside && isOutsideCard(e)) closeModal(dialog.id);
+          pressedOutside = false;
+        });
+      }
+    });
   }
 
   function showToast(msg, duration = 2600) {
@@ -686,7 +690,7 @@
     const bar = el('filterBar');
     if (state.activeTab === 'hifParams') {
       bar.classList.add('hidden');
-      bar.innerHTML = '';
+      bar.replaceChildren();
       return;
     }
     bar.classList.remove('hidden');
@@ -871,6 +875,33 @@
     }
   }
 
+  function patchSupportCardDom(key) {
+    const c = state.supportByKey[key];
+    if (!c) return false;
+    const escKey = window.CSS && typeof CSS.escape === 'function' ? CSS.escape(key) : key;
+    const wrap = el('cardGrid')?.querySelector(`[data-s-card="${escKey}"]`);
+    if (!wrap) return false;
+    const hasLevel = hasOwn(state.supportOwned, key);
+    const lv = hasLevel ? state.supportOwned[key] : -1;
+    const base = c.rarity === '3' ? 40 : 30;
+    const lvLabel = lv === -1 ? '未持有' : `LV.${base + lv * 5}`;
+    const box = wrap.querySelector('.s-card-box');
+    if (box) {
+      box.classList.toggle('is-owned', lv >= 0);
+      box.classList.toggle('is-unowned', lv < 0);
+      box.classList.toggle('is-max', lv === 4);
+    }
+    const badge = wrap.querySelector('.lv-badge');
+    if (badge) {
+      badge.textContent = lvLabel;
+      badge.className = `lv-badge ${lv === -1 ? 'off' : lv === 4 ? 'max' : 'on'}`;
+    }
+    wrap.querySelectorAll('.quick-lv-btn').forEach((btn) => {
+      btn.classList.toggle('active', Number(btn.getAttribute('data-quick-lv')) === lv);
+    });
+    return true;
+  }
+
   function setSupportBreakLevel(key, nextLv) {
     if (nextLv < 0 || nextLv > 4) {
       delete state.supportOwned[key];
@@ -880,7 +911,52 @@
     saveSupportState();
     renderHeaderActions();
     renderStatsPanel();
+    if (state.filters.supportOwnedMode === 'all' && patchSupportCardDom(key)) {
+      return;
+    }
     renderCardGrid();
+  }
+
+  function patchCidolCardDom(key) {
+    const escKey = window.CSS && typeof CSS.escape === 'function' ? CSS.escape(key) : key;
+    const cardEl = el('cardGrid')?.querySelector(`[data-c-card="${escKey}"]`);
+    if (!cardEl) return false;
+    const owned = Boolean(state.cidolOwned[key]);
+    cardEl.classList.toggle('is-owned', owned);
+    cardEl.classList.toggle('is-unowned', !owned);
+    cardEl.setAttribute('aria-pressed', owned ? 'true' : 'false');
+    const media = cardEl.querySelector('.c-card-media');
+    if (media) {
+      const flag = media.querySelector('.owned-flag');
+      if (owned && !flag) {
+        const span = document.createElement('span');
+        span.className = 'owned-flag';
+        span.textContent = '已拥有';
+        media.appendChild(span);
+      } else if (!owned && flag) {
+        flag.remove();
+      }
+    }
+    return true;
+  }
+
+  function toggleCidolOwned(key) {
+    if (!key) return;
+    if (state.cidolOwned[key]) delete state.cidolOwned[key];
+    else state.cidolOwned[key] = true;
+    saveCidolState();
+    renderHeaderActions();
+    renderStatsPanel();
+    if (state.filters.cidolOwnedMode === 'all' && patchCidolCardDom(key)) {
+      return;
+    }
+    renderCardGrid();
+  }
+
+  function buildImgPriorityAttrs(idx) {
+    if (idx < 2) return 'fetchpriority="high" decoding="async"';
+    if (idx < 8) return 'decoding="async"';
+    return 'loading="lazy" decoding="async"';
   }
 
   function renderCardGrid() {
@@ -895,7 +971,7 @@
       }
 
       grid.innerHTML = list
-        .map((c) => {
+        .map((c, idx) => {
           const hasLevel = Object.prototype.hasOwnProperty.call(state.supportOwned, c.key);
           const lv = hasLevel ? state.supportOwned[c.key] : -1;
           const base = c.rarity === '3' ? 40 : 30;
@@ -903,9 +979,10 @@
           const quickLevels = [0, 1, 2, 3, 4];
           const hasImg = state.manifestCardSet.has(c.key);
           const attrUpper = (c.attr || '').toUpperCase();
+          const deferClass = idx >= 12 ? ' is-deferred' : '';
 
           const mediaHtml = hasImg
-            ? `<img class="card-real-img" loading="lazy" src="./${escapeHtml(c.image)}" alt="${escapeHtml(c.name)}">`
+            ? `<img class="card-real-img" ${buildImgPriorityAttrs(idx)} src="./${escapeHtml(c.image)}" alt="${escapeHtml(c.name)}">`
             : `<div class="vector-card-art plan-${escapeHtml(c.plan)}">
                  <div class="vector-stripe"></div>
                  <div class="vector-card-title">${escapeHtml(c.name)}</div>
@@ -913,7 +990,7 @@
                </div>`;
 
           return `
-            <div class="s-card-wrap" data-s-card="${escapeHtml(c.key)}">
+            <div class="s-card-wrap${deferClass}" data-s-card="${escapeHtml(c.key)}">
               <div class="s-card-box rarity-${escapeHtml(c.rarity)} ${lv >= 0 ? 'is-owned' : 'is-unowned'} ${lv === 4 ? 'is-max' : ''}">
                 ${mediaHtml}
                 <div class="card-badges-top">
@@ -932,8 +1009,8 @@
               <div class="quick-lv-bar">
                 ${quickLevels
                   .map(
-                    (idx) =>
-                      `<button class="quick-lv-btn ${lv === idx ? 'active' : ''}" data-quick-lv="${idx}">${base + idx * 5}</button>`
+                    (qIdx) =>
+                      `<button type="button" class="quick-lv-btn ${lv === qIdx ? 'active' : ''}" data-quick-lv="${qIdx}">${base + qIdx * 5}</button>`
                   )
                   .join('')}
               </div>
@@ -941,29 +1018,6 @@
           `;
         })
         .join('');
-
-      grid.querySelectorAll('[data-s-card]').forEach((wrap) => {
-        const key = wrap.getAttribute('data-s-card');
-        wrap.querySelectorAll('.tap-zone').forEach((zone) => {
-          zone.addEventListener('click', () => {
-            const cur = Object.prototype.hasOwnProperty.call(state.supportOwned, key)
-              ? state.supportOwned[key]
-              : -1;
-            const step = Number(zone.getAttribute('data-step'));
-            const next = Math.max(-1, Math.min(4, cur + step));
-            if (next !== cur) setSupportBreakLevel(key, next);
-          });
-        });
-        wrap.querySelectorAll('[data-quick-lv]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const target = Number(btn.getAttribute('data-quick-lv'));
-            const cur = Object.prototype.hasOwnProperty.call(state.supportOwned, key)
-              ? state.supportOwned[key]
-              : -1;
-            setSupportBreakLevel(key, cur === target ? -1 : target);
-          });
-        });
-      });
     } else if (state.activeTab === 'cidol') {
       const list = getFilteredCidolSkins();
       if (list.length === 0) {
@@ -973,7 +1027,7 @@
       const paramsCode = state.hifAttachParamsToCopy ? HifParams.encodeHifParams(state.hifParams) : '';
 
       grid.innerHTML = list
-        .map((s) => {
+        .map((s, idx) => {
           const owned = !!state.cidolOwned[s.key];
           const charName = state.characters[s.character] || s.character.toUpperCase();
           const availVariants = (state.manifest.cidol && state.manifest.cidol[s.key]) || [];
@@ -981,9 +1035,10 @@
             ? state.filters.cidolVariant
             : availVariants[0] || '';
           const hasImg = Boolean(chosenVar && s.images && s.images[chosenVar]);
+          const deferClass = idx >= 12 ? ' is-deferred' : '';
 
           const mediaHtml = hasImg
-            ? `<img loading="lazy" src="./${escapeHtml(s.images[chosenVar])}" alt="${escapeHtml(s.name)}">`
+            ? `<img ${buildImgPriorityAttrs(idx)} src="./${escapeHtml(s.images[chosenVar])}" alt="${escapeHtml(s.name)}">`
             : `<div class="vector-card-art plan-${escapeHtml(s.plan)}">
                  <div class="vector-stripe"></div>
                  <div class="vector-card-title">${escapeHtml(s.name)}</div>
@@ -996,7 +1051,7 @@
           const btnLabel = paramsCode ? '📋 复制配卡指令 (含参数)' : '📋 复制配卡指令';
 
           return `
-            <div class="c-card ${owned ? 'is-owned' : 'is-unowned'}" data-c-card="${escapeHtml(s.key)}" tabindex="0" role="button" aria-pressed="${owned ? 'true' : 'false'}">
+            <div class="c-card ${owned ? 'is-owned' : 'is-unowned'}${deferClass}" data-c-card="${escapeHtml(s.key)}" tabindex="0" role="button" aria-pressed="${owned ? 'true' : 'false'}">
               <div class="c-card-media">
                 ${mediaHtml}
                 <div class="card-badges-top">
@@ -1022,51 +1077,6 @@
           `;
         })
         .join('');
-
-      grid.querySelectorAll('[data-copy-hif]').forEach((btn) => {
-        btn.addEventListener('click', async (e) => {
-          e.stopPropagation();
-          const cmd = btn.getAttribute('data-copy-hif') || '';
-          const defaultLabel = btn.getAttribute('data-default-label') || '📋 复制配卡指令';
-          const ok = await copyClipboard(cmd);
-          if (ok) {
-            showToast(`已复制：${cmd}`);
-            if (btn._copyTimer) clearTimeout(btn._copyTimer);
-            btn.classList.add('is-copied');
-            btn.textContent = '✓ 已复制';
-            btn._copyTimer = setTimeout(() => {
-              btn.classList.remove('is-copied');
-              btn.textContent = defaultLabel;
-              btn._copyTimer = null;
-            }, 1400);
-          } else {
-            showToast(`复制失败，请手动复制：${cmd}`, 4000);
-          }
-        });
-      });
-
-      grid.querySelectorAll('[data-c-card]').forEach((cardEl) => {
-        const toggleCidol = () => {
-          const key = cardEl.getAttribute('data-c-card');
-          if (state.cidolOwned[key]) delete state.cidolOwned[key];
-          else state.cidolOwned[key] = true;
-          saveCidolState();
-          renderHeaderActions();
-          renderStatsPanel();
-          renderCardGrid();
-        };
-        cardEl.addEventListener('click', (e) => {
-          if (e.target && e.target.closest('[data-copy-hif]')) return;
-          toggleCidol();
-        });
-        cardEl.addEventListener('keydown', (e) => {
-          if (e.target && e.target.closest('[data-copy-hif]')) return;
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            toggleCidol();
-          }
-        });
-      });
     } else {
       grid.className = 'card-grid mode-hif-params';
       grid.innerHTML = HifParams.PARAM_GROUPS.map(
@@ -1307,7 +1317,7 @@
         if (!res.ok) {
           throw new Error(payload.message || `短码读取失败 (${res.status})`);
         }
-        if (el('importModal').classList.contains('hidden')) {
+        if (!el('importModal').open || el('importModal').hasAttribute('data-closing')) {
           return;
         }
 
@@ -1399,7 +1409,7 @@
     el('shotError').classList.add('hidden');
     el('shotError').textContent = '';
     el('shotReviewSection').classList.add('hidden');
-    el('shotResultGrid').innerHTML = '';
+    el('shotResultGrid').replaceChildren();
     el('btnClearShots').classList.add('hidden');
     el('btnConfirmShotImport').disabled = true;
     el('btnConfirmShotImport').textContent = '确认导入支援卡';
@@ -1876,24 +1886,79 @@
       }
     });
 
+    const cardGridEl = el('cardGrid');
+    cardGridEl.addEventListener('click', async (e) => {
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+
+      const copyBtn = target.closest('[data-copy-hif]');
+      if (copyBtn) {
+        e.stopPropagation();
+        const cmd = copyBtn.getAttribute('data-copy-hif') || '';
+        const defaultLabel = copyBtn.getAttribute('data-default-label') || '📋 复制配卡指令';
+        const ok = await copyClipboard(cmd);
+        if (ok) {
+          showToast(`已复制：${cmd}`);
+          if (copyBtn._copyTimer) clearTimeout(copyBtn._copyTimer);
+          copyBtn.classList.add('is-copied');
+          copyBtn.textContent = '✓ 已复制';
+          copyBtn._copyTimer = setTimeout(() => {
+            copyBtn.classList.remove('is-copied');
+            copyBtn.textContent = defaultLabel;
+            copyBtn._copyTimer = null;
+          }, 1400);
+        } else {
+          showToast(`复制失败，请手动复制：${cmd}`, 4000);
+        }
+        return;
+      }
+
+      const quickBtn = target.closest('[data-quick-lv]');
+      if (quickBtn) {
+        const wrap = quickBtn.closest('[data-s-card]');
+        const key = wrap?.getAttribute('data-s-card');
+        if (!key) return;
+        const nextLv = Number(quickBtn.getAttribute('data-quick-lv'));
+        const cur = hasOwn(state.supportOwned, key) ? state.supportOwned[key] : -1;
+        setSupportBreakLevel(key, cur === nextLv ? -1 : nextLv);
+        return;
+      }
+
+      const zone = target.closest('.tap-zone[data-step]');
+      if (zone) {
+        const wrap = zone.closest('[data-s-card]');
+        const key = wrap?.getAttribute('data-s-card');
+        if (!key) return;
+        const cur = hasOwn(state.supportOwned, key) ? state.supportOwned[key] : -1;
+        const step = Number(zone.getAttribute('data-step'));
+        const next = Math.max(-1, Math.min(4, cur + step));
+        if (next !== cur) setSupportBreakLevel(key, next);
+        return;
+      }
+
+      const cidolCard = target.closest('[data-c-card]');
+      if (cidolCard) {
+        toggleCidolOwned(cidolCard.getAttribute('data-c-card'));
+      }
+    });
+
+    cardGridEl.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const target = e.target;
+      if (!(target instanceof Element) || target.closest('[data-copy-hif]')) return;
+      const cidolCard = target.closest('[data-c-card]');
+      if (cidolCard) {
+        e.preventDefault();
+        toggleCidolOwned(cidolCard.getAttribute('data-c-card'));
+      }
+    });
+
     document.querySelectorAll('[data-close-modal]').forEach((btn) => {
       btn.addEventListener('click', () => {
         closeModal(btn.getAttribute('data-close-modal'));
       });
     });
-    document.querySelectorAll('.modal-backdrop').forEach((backdrop) => {
-      backdrop.addEventListener('click', (e) => {
-        if (e.target === backdrop) closeModal(backdrop.id);
-      });
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape') return;
-      const openBackdrops = Array.from(document.querySelectorAll('.modal-backdrop.is-open:not(.is-closing)'));
-      if (openBackdrops.length) {
-        e.preventDefault();
-        closeModal(openBackdrops[openBackdrops.length - 1].id);
-      }
-    });
+    wireNativeModals();
   }
 
   async function fetchJsonSafe(path, fallback) {

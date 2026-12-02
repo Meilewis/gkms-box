@@ -14,7 +14,7 @@ import {
   formatStageTitle,
   iconImg,
   pctFmt,
-} from './arena-i18n.js?v=20261201-v8';
+} from './arena-i18n.js?v=20261202-v9';
 
 const TRUE_END_SCENARIOS = [
   ['hajime', '初'],
@@ -236,7 +236,7 @@ export function createModals(Core, previewStages) {
   });
 
   function groupedStages() {
-    const all = [...Stages.getAll()].sort((a, b) => {
+    const all = Stages.getAll().toSorted((a, b) => {
       if ((b.season || 0) !== (a.season || 0)) return (b.season || 0) - (a.season || 0);
       return (b.id || 0) - (a.id || 0);
     });
@@ -760,8 +760,9 @@ export function createModals(Core, previewStages) {
     };
     frag.append(clearBtn);
 
-    for (const item of filtered) {
-      const btn = el('button', '', 'secondary' + (item.id === currentId ? ' choice-selected' : ''));
+    filtered.forEach((item, idx) => {
+      const deferClass = idx >= 16 ? ' is-deferred' : '';
+      const btn = el('button', '', 'secondary' + (item.id === currentId ? ' choice-selected' : '') + deferClass);
       btn.type = 'button';
       const pi = item.pIdolId ? pIdolById.get(Number(item.pIdolId)) : null;
       btn.append(iconImg(kind, item.id, pi?.idolId || filterIdol), el('span', item.name));
@@ -783,7 +784,7 @@ export function createModals(Core, previewStages) {
         closeDialog(pickerDialog);
       };
       frag.append(btn);
-    }
+    });
     document.getElementById('choices').replaceChildren(frag);
   }
 

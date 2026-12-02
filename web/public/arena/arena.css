@@ -1828,10 +1828,16 @@ dialog {
   box-shadow: var(--shadow-float);
 }
 
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
 dialog::backdrop {
   background: var(--surface-backdrop);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 dialog[open] {
@@ -2037,6 +2043,11 @@ dialog[data-closing="true"]::backdrop {
 #choices button.choice-selected {
   border-color: var(--accent-cool-border);
   background: var(--accent-cool-bg);
+}
+
+#choices button.is-deferred {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 112px;
 }
 
 .choice-tags {
