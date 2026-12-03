@@ -25,10 +25,23 @@
    python scripts/import_assets.py --source "你的图片文件夹路径" --plugin-dir koishi-plugin
    ```
    然后把 `koishi-plugin/assets/` 与 `koishi-plugin/data/asset-manifest.json` 同步到你的 `<koishi数据目录>/gkms-box/` 即可（无需重启机器人，下次晒图自动加载高清图）。
-3. 运行本地自动化测试：
+3. 运行本地全量自动化测试（包含 JS 语法检查、Node 单元测试、静态资源版本号锁校验、Python 单元测试及跨插件一致性体检）：
+   ```powershell
+   python ..\koishi-tools\koishi_ops.py test
+   ```
+   或仅运行单套 Node 测试：
    ```bash
    node --test tests/test_codec_and_api.mjs
    ```
+4. 前端静态资源版本号规定：改动 `web/public/` 下任何 `.js` / `.css` 文件后（包括重建竞技场引擎），提交前**必须运行** `node scripts/bump_asset_version.mjs` 升级 `?v=` 参数与 `scripts/asset-version.lock.json`，否则版本锁测试会报错失败。
+
+## 交接文档索引
+
+- [HIF 配卡接手手册](./docs/HIF配卡接手手册.md)
+- [HIF 支援卡与配卡交接说明](./docs/HIF支援卡与配卡交接说明.md)
+- [支援卡算分机制解析](./docs/支援卡算分机制解析.md)
+- [Cloudflare Pages 部署指南](./web/DEPLOY_CF.md)
+- 包含生产服务器拓扑与 SSH 运维细节的完整系统总交接手册，保存在本仓库外的工作区根目录（`gkms-box与Koishi交接手册.md`）及云端部署区。
 
 ## 免责与版权说明
 
