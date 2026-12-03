@@ -70,10 +70,10 @@ CHAR_ALIASES = {
     "ttmr": ["ttmr", "月村手毬", "月村", "手毬", "手球"],
 }
 
-# 全量生成所有合理 6 卡配比 (n1+n2+n3=6, n3<=3, 共 22 种)，不再漏掉 4/2、4/1/1、5/1 等配比
+# 全量生成所有 28 种 6 卡配比 (n1+n2+n3=6)
 DECK_RATIOS: List[Tuple[str, Tuple[int, int, int]]] = [
     (f"{n1} / {n2}" if n3 == 0 else f"{n1} / {n2} / {n3}", (n1, n2, n3))
-    for n3 in range(4)
+    for n3 in range(7)
     for n1 in range(6 - n3, -1, -1)
     for n2 in [6 - n3 - n1]
 ]
@@ -174,33 +174,50 @@ def _precompute_biz_splits():
     return list(splits.items())
 
 
-def _precompute_sp_seqs():
-    """枚举 2^8=256 种一/二属 8 天 SP 排列，按 (sp1_count, 一属SP总白值) 去重保留代表序列。"""
-    by_count: Dict[int, List[dict]] = {k: [] for k in range(9)}
-    seen = set()
-    for seq in itertools.product((1, 2), repeat=8):
-        sp1_count = sum(1 for x in seq if x == 1)
-        ev0 = []
-        ev1 = []
-        for w, pick in enumerate(seq):
-            if pick == 1:
-                ev0.append(SP_PRIMARY_BONUS[w])
-                ev1.append(SP_OTHER_BONUS[w])
-            else:
-                ev1.append(SP_PRIMARY_BONUS[w])
-                ev0.append(SP_OTHER_BONUS[w])
-        key = (sp1_count, sum(ev0))
-        if key not in seen:
-            seen.add(key)
-            by_count[sp1_count].append({
-                "seq": seq,
-                "sp1_count": sp1_count,
-                "sp2_count": 8 - sp1_count,
-                "events": (tuple(ev0), tuple(ev1), ()),
-                "sum0": sum(ev0),
-                "sum1": sum(ev1),
-            })
-    return by_count
+# HIF 实测副属性归属：点一属加二属，点二属加一属，点三属加二属
+SP_SECONDARY_SLOT = (1, 0, 1)
+
+
+def _precompute_sp_groups():
+    """对齐 JS precomputeSpGroups：枚举三对双属组合的 2^8 SP 排列，按各属排序事件去重分组。"""
+    groups_map: Dict[str, dict] = {}
+    pairs = ((0, 1), (0, 2), (1, 2))
+    for sA, sB in pairs:
+        for mask in range(256):
+            seq_list = []
+            counts = [0, 0, 0]
+            ev = ([], [], [])
+            for w in range(8):
+                s = sA if ((mask >> (7 - w)) & 1) == 0 else sB
+                seq_list.append(s + 1)
+                counts[s] += 1
+                ev[s].append(SP_PRIMARY_BONUS[w])
+                ev[SP_SECONDARY_SLOT[s]].append(SP_OTHER_BONUS[w])
+            counts_t = tuple(counts)
+            g_key = f"{counts[0]},{counts[1]},{counts[2]}"
+            if g_key not in groups_map:
+                groups_map[g_key] = {
+                    "key": g_key,
+                    "counts": counts_t,
+                    "pair": (sA, sB),
+                    "seen": set(),
+                    "variants": [],
+                }
+            grp = groups_map[g_key]
+            sorted_ev = (tuple(sorted(ev[0])), tuple(sorted(ev[1])), tuple(sorted(ev[2])))
+            if sorted_ev not in grp["seen"]:
+                grp["seen"].add(sorted_ev)
+                grp["variants"].append({
+                    "seq": tuple(seq_list),
+                    "counts": counts_t,
+                    "events": sorted_ev,
+                })
+    result = [
+        {"key": g["key"], "counts": g["counts"], "pair": g["pair"], "variants": g["variants"]}
+        for g in groups_map.values()
+    ]
+    result.sort(key=lambda g: (0 if 8 in g["counts"] else 1, 1 if g["counts"][2] > 0 else 0))
+    return result
 
 
 def _precompute_exam_allocs():
@@ -219,7 +236,7 @@ def _precompute_exam_allocs():
 
 
 UNIQUE_BIZ_SPLITS = _precompute_biz_splits()
-UNIQUE_SP_SEQS_BY_COUNT = _precompute_sp_seqs()
+UNIQUE_SP_GROUPS = _precompute_sp_groups()
 EXAM_ALLOC_CANDIDATES = _precompute_exam_allocs()
 
 
@@ -659,6 +676,29 @@ def pick_best_color_at_blue(
     return best_picks
 
 
+BASE_PAIR_PROBES = (
+    (450.0, 1200.0, 200.0),
+    (850.0, 850.0, 200.0),
+    (1350.0, 550.0, 200.0),
+    (1750.0, 350.0, 420.0),
+)
+
+
+def get_blue_probes_for_pair(pair: Tuple[int, int]):
+    sA, sB = pair if pair else (0, 1)
+    if sA == 0 and sB == 1:
+        return BASE_PAIR_PROBES
+    sC = 3 - sA - sB
+    probes = []
+    for a, b, c in BASE_PAIR_PROBES:
+        arr = [0.0, 0.0, 0.0]
+        arr[sA] = a
+        arr[sB] = b
+        arr[sC] = max(c, 420.0) if sC == 1 else c
+        probes.append(tuple(arr))
+    return tuple(probes)
+
+
 def generate_candidate_decks_for_ratio(
     cfg: HIFRouteConfig,
     ratio_name: str,
@@ -673,6 +713,7 @@ def generate_candidate_decks_for_ratio(
     force_trifold_drink: bool = False,
     force_big_drink: bool = False,
     color_pick_cache: Optional[dict] = None,
+    blue_probes=BASE_PAIR_PROBES,
 ):
     """在多个蓝字基准档位提取不重复的最优候选卡组，覆盖高百分比与高固值权衡。"""
     da_slot = cfg.slot_attrs.index(2)
@@ -699,13 +740,6 @@ def generate_candidate_decks_for_ratio(
         if sum(1 for item in by_attr_pool[attr] if item["locked"]) > cnt:
             return []
 
-    # 覆盖二属歪分/均衡/主属偏高/极高蓝字四个典型参考档位
-    blue_probes = [
-        (450.0, 1200.0, 200.0),
-        (850.0, 850.0, 200.0),
-        (1350.0, 550.0, 200.0),
-        (1750.0, 350.0, 420.0),
-    ]
     borrow_attr_choices: List[Optional[int]] = [None] + [cfg.slot_attrs[s] for s in range(3) if slot_counts[s] > 0]
     seen_decks = {}
 
@@ -922,9 +956,13 @@ def print_solution(
         tags.append(f"大饮料+{sol.get('big_drinks', 4)}瓶")
     tag = f" [{' / '.join(tags)}]" if tags else ""
 
-    sp1 = sum(1 for x in sp_seq if x == 1)
-    sp2 = sum(1 for x in sp_seq if x == 2)
-    print(f"\n[{idx}] 路线: {ATTR_SHORT[slot_attrs[0]]}{sp1}+{ATTR_SHORT[slot_attrs[1]]}{sp2} SP | {sol['act_label']} | 配比: {deck['ratio']}{tag}")
+    sp_c = sol.get("sp_counts") or (
+        sum(1 for x in sp_seq if x == 1),
+        sum(1 for x in sp_seq if x == 2),
+        sum(1 for x in sp_seq if x == 3),
+    )
+    sp_desc = "+".join(f"{ATTR_SHORT[slot_attrs[i]]}{sp_c[i]}" for i in range(3) if sp_c[i] > 0)
+    print(f"\n[{idx}] 路线: {sp_desc} SP | {sol['act_label']} | 配比: {deck['ratio']}{tag}")
     print(
         f"    HIF总评分: {rat['finalRating']} (属性分{rat['statScore']} + 星耀{rat['starScore']:.1f} + 本战1:{rat['round1Score']:.0f} + 本战2:{rat['round2Score']:.0f} - 2000)"
     )
@@ -1069,12 +1107,27 @@ def main():
     if not args.scan_routes:
         sp_seq = tuple(int(x) for x in (args.sp_seq or "1,1,1,1,1,1,2,2").split(","))
         action_list = [enumerate_valid_hif_action_counts(route_mode)[0]]
-        sp1_range = [sum(1 for x in sp_seq if x == 1)]
-        fixed_sp_seq = sp_seq
+        fixed_counts = (
+            sum(1 for x in sp_seq[:8] if x == 1),
+            sum(1 for x in sp_seq[:8] if x == 2),
+            sum(1 for x in sp_seq[:8] if x == 3),
+        )
+        used_slots = sorted({x - 1 for x in sp_seq[:8] if x in (1, 2, 3)})
+        if len(used_slots) == 2:
+            fixed_pair = (used_slots[0], used_slots[1])
+        elif len(used_slots) == 1:
+            fixed_pair = (0, 2) if used_slots[0] == 2 else (0, 1)
+        else:
+            fixed_pair = (0, 1)
+        sp_group_list = [{
+            "key": f"{fixed_counts[0]},{fixed_counts[1]},{fixed_counts[2]}",
+            "counts": fixed_counts,
+            "pair": fixed_pair,
+            "variants": [{"seq": sp_seq, "counts": fixed_counts, "events": get_sp_events_from_seq(sp_seq)}],
+        }]
     else:
         action_list = enumerate_valid_hif_action_counts(route_mode)
-        sp1_range = list(range(8, -1, -1))
-        fixed_sp_seq = None
+        sp_group_list = UNIQUE_SP_GROUPS
 
     top_results = []
     best_by_ratio: Dict[str, dict] = {}
@@ -1082,14 +1135,12 @@ def main():
 
     for act in action_list:
         act_label = f"{act['consult']}相谈/{act['supply']}支给/{act['outing']}外出/{act['special']}特指"
-        for sp1_count in sp1_range:
-            sp_variants = (
-                [{"seq": fixed_sp_seq, "events": get_sp_events_from_seq(fixed_sp_seq)}]
-                if fixed_sp_seq is not None
-                else UNIQUE_SP_SEQS_BY_COUNT[sp1_count]
-            )
+        for grp in sp_group_list:
+            sp_variants = grp["variants"]
             rep_seq = sp_variants[0]["seq"]
-            da_sp_count = sum(1 for x in rep_seq if x == da_slot + 1)
+            sp_counts = grp["counts"]
+            da_sp_count = sp_counts[da_slot]
+            blue_probes = get_blue_probes_for_pair(grp["pair"])
 
             cfg = HIFRouteConfig(
                 name=act_label,
@@ -1121,11 +1172,12 @@ def main():
             tri_owned = (box_lbs is None) or (0 <= box_lbs.get("3-0085", -1) <= 4)
             big_owned = (box_lbs is None) or (0 <= box_lbs.get("3-0030", -1) <= 4)
             big_per_deck = min(max(0, BASE_HIF_ACTIONS["B25"]), 4)
+            mini_flags = (False, True) if da_sp_count > 0 else (False,)
             tri_flags = [False, True] if idol_plan == 1 else [False]
             big_flags = [False, True] if idol_plan == 1 else [False]
 
             drink_modes = []
-            for force_mini in (False, True):
+            for force_mini in mini_flags:
                 for force_tri in tri_flags:
                     for force_big in big_flags:
                         if box_lbs is not None:
@@ -1149,7 +1201,7 @@ def main():
                 for rname, sc in DECK_RATIOS:
                     cand_decks = generate_candidate_decks_for_ratio(
                         cfg, rname, sc, pool, mini_c, tri_c, big_c, min_sp, banned_ids,
-                        force_mini, force_tri, force_big, color_pick_cache
+                        force_mini, force_tri, force_big, color_pick_cache, blue_probes=blue_probes
                     )
                     for deck in cand_decks:
                         # 未开启对应联动时如自然选中对应卡则由带联动分支覆盖
@@ -1194,6 +1246,7 @@ def main():
                                     "cfg": cfg,
                                     "act_label": act_label,
                                     "sp_seq": sp_info["seq"],
+                                    "sp_counts": sp_counts,
                                     "exam_targets": ex_info["targets"],
                                     "mini_drinks": mini_drinks,
                                     "trifold_drinks": tri_drinks,
@@ -1227,9 +1280,10 @@ def main():
         if len(shown) >= 5:
             break
 
+    total_sp_variants = sum(len(g["variants"]) for g in sp_group_list)
     print(
         f"\n>>> 精确联合规划 Top {len(shown)} 最优解 "
-        f"(合法行动 {len(action_list)} 种 × 8天SP排列 {sum(len(v) for v in UNIQUE_SP_SEQS_BY_COUNT.values())} 种 × "
+        f"(合法行动 {len(action_list)} 种 × 8天SP排列 {total_sp_variants} 种 × "
         f"选拔分配 {27 if (args.scan_routes and not custom_exam_mode) else 1} 种 × {len(DECK_RATIOS)}种全配比):"
     )
     for idx, rec in enumerate(shown, 1):
@@ -1246,15 +1300,19 @@ def main():
     for rk, rec in enumerate(ratio_board[:10], 1):
         est = rec["est"]
         rat = est["rating"]
-        sp_seq = rec["sp_seq"]
-        sp1 = sum(1 for x in sp_seq if x == 1)
-        sp2 = sum(1 for x in sp_seq if x == 2)
+        sp_c = rec.get("sp_counts") or (
+            sum(1 for x in rec["sp_seq"] if x == 1),
+            sum(1 for x in rec["sp_seq"] if x == 2),
+            sum(1 for x in rec["sp_seq"] if x == 3),
+        )
+        sp_parts = [f"{ATTR_SHORT[slot_attrs[i]]}{sp_c[i]}" for i in range(3) if sp_c[i] > 0]
+        sp_desc = "+".join(sp_parts) + "SP"
         ex_t = rec["exam_targets"]
         ex_s = f"{ATTR_SHORT[slot_attrs[ex_t[0]]]}/{ATTR_SHORT[slot_attrs[ex_t[1]]]}/{ATTR_SHORT[slot_attrs[ex_t[2]]]}"
         tag = f"[小饮料+{rec['extra_drinks']}瓶]" if rec["deck"]["mini_drink_active"] else ""
         print(
             f"  {rk:2d}. {rec['deck']['ratio']:<9s} | 总评 {rat['finalRating']} (有效三维 {est['effective_total']}, 溢{est['overflow_loss']}) | "
-            f"{ATTR_SHORT[slot_attrs[0]]}{sp1}+{ATTR_SHORT[slot_attrs[1]]}{sp2}SP 选拔[{ex_s}] | {rec['act_label']} {tag}"
+            f"{sp_desc} 选拔[{ex_s}] | {rec['act_label']} {tag}"
         )
 
 
