@@ -15,13 +15,55 @@
     as: { bg: '#10b981', fg: '#052e16', text: 'AS' },
   };
 
-  function loadImage(src) {
+  async function loadImage(src) {
+    const img = new Image();
+    img.decoding = 'async';
+    if (typeof img.decode === 'function') {
+      img.src = src;
+      try {
+        await img.decode();
+        return img;
+      } catch {
+        throw new Error(`加载图片失败: ${src}`);
+      }
+    }
     return new Promise((resolve, reject) => {
-      const img = new Image();
       img.onload = () => resolve(img);
       img.onerror = () => reject(new Error(`加载图片失败: ${src}`));
       img.src = src;
     });
+  }
+
+  function createImagePrefetcher(urls, ahead = 6) {
+    const promises = new Array(urls.length);
+    let next = 0;
+
+    function pump(limit) {
+      const target = Math.min(urls.length, limit);
+      while (next < target) {
+        const url = urls[next];
+        promises[next] = url ? loadImage(url).catch(() => null) : Promise.resolve(null);
+        next += 1;
+      }
+    }
+
+    return {
+      async get(index) {
+        pump(index + 1 + ahead);
+        const task = promises[index];
+        promises[index] = null;
+        return task ? await task : null;
+      },
+    };
+  }
+
+  function resolveCidolImageUrl(skin, variant, manifestCidolMap) {
+    const availVariants = manifestCidolMap[skin.key] || [];
+    const chosenVariant = availVariants.includes(variant)
+      ? variant
+      : availVariants[0] || '';
+    if (!chosenVariant || !skin.images || !skin.images[chosenVariant]) return null;
+    return `./${skin.images[chosenVariant]}`;
   }
 
   function roundRect(ctx, x, y, w, h, r) {
@@ -57,29 +99,6 @@
     lines.forEach((line, idx) => {
       ctx.fillText(line, cx, startY + idx * lineHeight);
     });
-  }
-
-  function computeSafeLayout(count, baseCols, itemW, itemH, gap) {
-    const maxCanvasH = 13600;
-    const maxCanvasArea = 12000000;
-    let cols = Math.min(Math.max(1, count), baseCols);
-    if (count > cols * 16) {
-      cols = Math.min(baseCols + 2, 8);
-    }
-    const rows = Math.max(1, Math.ceil(count / cols));
-    const rawW = cols * itemW + (cols + 1) * gap;
-    const rawH = rows * itemH + (rows + 1) * gap + 190;
-    const hScale = rawH > maxCanvasH ? maxCanvasH / rawH : 1;
-    const areaScale = rawW * rawH > maxCanvasArea ? Math.sqrt(maxCanvasArea / (rawW * rawH)) : 1;
-    const scale = Math.min(1, hScale, areaScale);
-    return {
-      cols,
-      rows,
-      scale,
-      itemW: Math.floor(itemW * scale),
-      itemH: Math.floor(itemH * scale),
-      gap: Math.max(6, Math.floor(gap * scale)),
-    };
   }
 
   function drawRarityBadge(ctx, rarity, x, y, scale) {
@@ -125,18 +144,16 @@
     ctx.restore();
   }
 
-  async function drawSupportItem(ctx, item, breakLevel, x, y, w, h, manifestCardSet) {
+  function drawSupportItem(ctx, item, breakLevel, x, y, w, h, img) {
     const scale = w / 340;
     const plan = PLAN_STYLES[item.plan] || PLAN_STYLES.Common;
     ctx.save();
     roundRect(ctx, x, y, w, h, 12 * scale);
     ctx.clip();
 
-    const hasImage = manifestCardSet.has(item.key);
     let drewImg = false;
-    if (hasImage) {
+    if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
       try {
-        const img = await loadImage(`./${item.image}`);
         ctx.drawImage(img, x, y, w, h);
         drewImg = true;
       } catch {
@@ -197,7 +214,7 @@
     ctx.restore();
   }
 
-  async function drawCidolItem(ctx, skin, charName, variant, x, y, w, h, manifestCidolMap) {
+  function drawCidolItem(ctx, skin, charName, x, y, w, h, img) {
     const scale = w / 220;
     const plan = PLAN_STYLES[skin.plan] || PLAN_STYLES.Common;
     const footerH = Math.round(44 * scale);
@@ -210,22 +227,14 @@
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(x, y, w, h);
 
-    const availVariants = manifestCidolMap[skin.key] || [];
-    const chosenVariant = availVariants.includes(variant)
-      ? variant
-      : availVariants[0] || '';
-
     let drewImg = false;
-    if (chosenVariant) {
+    if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
       try {
-        const img = await loadImage(`./${skin.images[chosenVariant]}`);
-        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-          const ratio = Math.max(w / img.naturalWidth, mediaH / img.naturalHeight);
-          const dw = img.naturalWidth * ratio;
-          const dh = img.naturalHeight * ratio;
-          ctx.drawImage(img, x + (w - dw) / 2, y + (mediaH - dh) / 2, dw, dh);
-          drewImg = true;
-        }
+        const ratio = Math.max(w / img.naturalWidth, mediaH / img.naturalHeight);
+        const dw = img.naturalWidth * ratio;
+        const dh = img.naturalHeight * ratio;
+        ctx.drawImage(img, x + (w - dw) / 2, y + (mediaH - dh) / 2, dw, dh);
+        drewImg = true;
       } catch {
         drewImg = false;
       }
@@ -364,6 +373,10 @@
       let cursorY = headerH + 14;
 
       if (sItems.length > 0) {
+        const sPrefetcher = createImagePrefetcher(
+          sItems.map((card) => (manifestCardSet.has(card.key) ? `./${card.image}` : null)),
+          6
+        );
         ctx.fillStyle = '#38bdf8';
         ctx.font = '800 18px sans-serif';
         ctx.fillText(`支援卡（共展示 ${sItems.length} 张）`, padX, cursorY + 22);
@@ -374,12 +387,17 @@
           const x = padX + col * (sW + sGap);
           const y = cursorY + row * (sH + sGap);
           const card = sItems[i];
-          await drawSupportItem(ctx, card, supportMap[card.key] ?? 0, x, y, sW, sH, manifestCardSet);
+          const img = await sPrefetcher.get(i);
+          drawSupportItem(ctx, card, supportMap[card.key] ?? 0, x, y, sW, sH, img);
         }
         cursorY += sRows * sH + (sRows - 1) * sGap + 24;
       }
 
       if (cItems.length > 0) {
+        const cPrefetcher = createImagePrefetcher(
+          cItems.map((skin) => resolveCidolImageUrl(skin, cidolVariant, manifestCidolMap)),
+          6
+        );
         ctx.fillStyle = '#c084fc';
         ctx.font = '800 18px sans-serif';
         ctx.fillText(`角色与皮肤（共展示 ${cItems.length} 项）`, padX, cursorY + 22);
@@ -390,16 +408,16 @@
           const x = padX + col * (cW + cGap);
           const y = cursorY + row * (cH + cGap);
           const skin = cItems[i];
-          await drawCidolItem(
+          const img = await cPrefetcher.get(i);
+          drawCidolItem(
             ctx,
             skin,
             (characters && characters[skin.character]) || skin.character.toUpperCase(),
-            cidolVariant,
             x,
             y,
             cW,
             cH,
-            manifestCidolMap
+            img
           );
         }
         cursorY += cRows * cH + (cRows - 1) * cGap + 20;

@@ -28,7 +28,7 @@
 | [hif-planner.js](file:///e:/软件/GEMINI工作区/gkms-box/koishi-plugin/hif-planner.js) | **纯 JS 无依赖 HIF 求解引擎**：含安全 AST 表达式编译器（无 `eval`/`new Function`）、`2895/2895` 线性校验、预计算查表求解器 `solveBestHifDeck`（单次求解 ~50–245ms）、角色/流派/卡名检索 `resolveIdolForHif`。 |
 | [renderer.js](file:///e:/软件/GEMINI工作区/gkms-box/koishi-plugin/renderer.js) | 新增 `buildHifDeckHtml` 与 `renderHifDeckImage`：`1200px` 暗夜霓虹 6 配卡拼图（含目标 P 卡头像、总评/有效三维/配比、3×2 支援卡大图、借卡高亮、三属性进度条、8 天 SP/选拔/营业/自由日速查）。 |
 | [index.js](file:///e:/软件/GEMINI工作区/gkms-box/koishi-plugin/index.js) | 接入 `hif配卡 <P卡/角色名>` 指令（`parseHifDeckCommand`），自动读用户绑定 BOX，缺失卡全补 `-1`，**严格只回 1 张图片且不自动撤回**；同步更新 `CHAR_ALIASES` 简繁日文混写。 |
-| [app.js](file:///e:/软件/GEMINI工作区/gkms-box/web/public/app.js) / [styles.css](file:///e:/软件/GEMINI工作区/gkms-box/web/public/styles.css) | 网页端「角色与皮肤（P卡）」卡片底部新增 **「📋 复制配卡指令」** 按钮（防点击冒泡不切换持有状态，附 Toast + 短暂确认态）。 |
+| [js/main.js](file:///e:/软件/GEMINI工作区/gkms-box/web/public/js/main.js) / [styles.css](file:///e:/软件/GEMINI工作区/gkms-box/web/public/styles.css) | 网页端「角色与皮肤（P卡）」卡片底部新增 **「📋 复制配卡指令」** 按钮（防点击冒泡不切换持有状态，附 Toast + 短暂确认态）。 |
 | [支援卡算分机制解析.md](file:///e:/软件/GEMINI工作区/gkms-box/docs/支援卡算分机制解析.md) | 原 Excel 工作表、词条变量 `B11~B50` 对照、三大剧本对比与 HIF 实测口径明细。 |
 | [test_hif_planner.mjs](file:///e:/软件/GEMINI工作区/gkms-box/tests/test_hif_planner.mjs) / [test_koishi_plugin.mjs](file:///e:/软件/GEMINI工作区/gkms-box/tests/test_koishi_plugin.mjs) | 自动化单测：覆盖双端黄金基准对齐、安全边界、简繁别名、`hif配卡` 纯图不撤回、315/315 张 P 卡网页复制指令全命中校验。 |
 
@@ -128,7 +128,7 @@
 node --test "e:\软件\GEMINI工作区\gkms-box\tests\test_hif_planner.mjs" "e:\软件\GEMINI工作区\gkms-box\tests\test_koishi_plugin.mjs" "e:\软件\GEMINI工作区\gkms-box\tests\test_codec_and_api.mjs"
 
 # 2. 网页前端脚本语法校验
-node --check "e:\软件\GEMINI工作区\gkms-box\web\public\app.js"
+node --check "e:\软件\GEMINI工作区\gkms-box\web\public\js\main.js"
 
 # 3. Python 原型查看单角色 Top 5 与多配比对比（含明细拆解）
 $env:PYTHONIOENCODING='utf-8'

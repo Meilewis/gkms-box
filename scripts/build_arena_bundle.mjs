@@ -156,8 +156,16 @@ export const REVISION = ${JSON.stringify(revision)};
     legalComments: 'none',
   });
 
+  const i18nPath = path.join(ARENA_DIR, 'arena-i18n.js');
+  const i18nSrc = fs.readFileSync(i18nPath, 'utf8');
+  const verMatch = i18nSrc.match(/export const ASSET_VER = ['"](\d{8}-v\d+)['"]/);
+  if (!verMatch) {
+    throw new Error(`无法从 ${i18nPath} 读取 ASSET_VER`);
+  }
+  const assetVer = verMatch[1];
+
   // 写入轻量级 Web Worker，直接共享 core.bundle.js，支持单编成、Link 3阶段、P饮料自动规划、单局日志/统计与手动推荐
-  const workerSource = `import * as Core from './core.bundle.js?v=20261130-v3';
+  const workerSource = `import * as Core from './core.bundle.js?v=${assetVer}';
 
 function buildConfig(stage, loadout) {
   return new Core.IdolStageConfig(

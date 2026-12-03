@@ -12,7 +12,7 @@ import {
   loadCanvasIcon,
   normalizeCustObject,
   numFmt,
-} from './arena-i18n.js?v=20261202-v9';
+} from './arena-i18n.js?v=20261203-v10';
 
 const HISTORY_STORAGE_KEY = 'gkms-box.arena.history.v1';
 const SAVED_STORAGE_KEY = 'gkms-box.arena.saved.v1';

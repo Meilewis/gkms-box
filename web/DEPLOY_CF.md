@@ -34,8 +34,8 @@ Cloudflare Pages 支持直接关联 **GitHub 私有仓库（Private）** 自动�
 4. 进入该 Pages 项目的 **设置（Settings） → 绑定（Bindings） → 添加**：
    - 类型选 **KV 命名空间**
    - **变量名称** 严格填写：`BOX_BINDS`
-   - **KV 命名空间**：建议在 **Production** 与 **Preview** 分别绑定**独立**的 KV 命名空间（例如 `gkms-box-binds` 与 `gkms-box-binds-preview`），避免预览分支污染生产短码或消耗生产每日 KV 配额。
-   - **安全与配额建议**：建议在自定义域名的 **Security → WAF → Rate limiting rules** 中对 `/api/*`（尤其 `POST /api/binds` 与 `POST /api/snapshots`）配置边缘速率限制，作为 Pages Functions 内置限流之外的全局兜底防护。
+   - **KV 命名空间**：Production 绑定生产命名空间 `gkms-box-binds`（ID `324c7a4697634fa8bc7d10146270ff3d`），Preview 已绑定独立命名空间 `gkms-box-binds-preview`（ID `6a5deb42e25c496892875468163589de`），避免预览分支污染生产短码或消耗生产每日 KV 配额。
+   - **安全与配额建议**：自定义域名 `gkms.134491.xyz`（Zone `134491.xyz`）已在 **Security → WAF → Rate limiting rules** 配置边缘限流兜底规则（表达式 `(starts_with(http.request.uri.path, "/api/"))`，按 `["ip.src", "cf.colo.id"]` 每 10 秒限 30 次、超限封禁 10 秒）。注意 `*.pages.dev` 默认域名不经过自定义域名的 Zone WAF 规则保护，对外分享请统一使用自定义域名。
 5. 进入 **自定义域（Custom domains） → 设置自定义域**：
    - 输入你想用的二级域名（如 `box.你的域名.com`），按提示确认后 Cloudflare 会自动配好 CNAME 和 HTTPS 证书。
 6. 进入 **部署（Deployments）** 点一次最新部署右侧的 **重试部署（Retry deployment）**，让 `BOX_BINDS` KV 绑定立即生效。
@@ -62,7 +62,17 @@ gkms-box:gb0001:
 
 ---
 
-## 第五步：日常维护（更新新卡池 / 放入卡面图）
+## 第五步：日常维护（更新新卡池 / 放入卡面图 / 静态资源版本号）
+
+### 静态资源版本号与缓存策略
+
+- 站点所有带 `?v=` 的 `.js` / `.css` 资源在 `_headers` 中配置了 `public, max-age=31536000, immutable` 长期缓存（HTML 与 `/data/*`、`/arena/meta.json` 保持 `max-age=0, must-revalidate`），主页前端已拆分为 ES 模块，入口为 `web/public/js/main.js`。
+- **任何对 `web/public` 下 JS / CSS 文件的修改，提交前都必须运行：**
+  ```powershell
+  node scripts/bump_asset_version.mjs
+  ```
+  该脚本会统一升级全站 `?v=` 参数、`arena-i18n.js` 的 `ASSET_VER`，并重新生成 `scripts/asset-version.lock.json` 哈希锁定文件；未升级版本号直接修改 JS/CSS 时，`tests/test_asset_versions.mjs` 会直接报错拦截。
+- 重新运行 `node scripts/build_arena_bundle.mjs <gakumas-tools目录>` 重建竞技场引擎后，同样需要执行 `node scripts/bump_asset_version.mjs`。
 
 ### 竞技场模拟与群推荐
 

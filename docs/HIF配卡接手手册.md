@@ -12,7 +12,7 @@ QQ 消息进入 `koishi-plugin/index.js`。绑定时，`codec.js` 校验短码�
 
 ```powershell
 python .\koishi-tools\koishi_ops.py test
-node --check .\gkms-box\web\public\app.js
+node --check .\gkms-box\web\public\js\main.js
 ```
 
 有交接用的 11.27 原始工作簿时，先把环境变量 `GKMS_TEST_XLSX` 指向该文件，再跑全量测试。这个样本与仓库的 200 卡基线配套。其他版本的表格应单独核对卡数、映射和公式变化。
