@@ -103,6 +103,9 @@ body {
   border: 1px solid var(--border-hairline);
   padding: 2px 9px;
   border-radius: var(--radius-pill);
+  min-height: 22px;
+  display: inline-flex;
+  align-items: center;
 }
 
 .action-dock {
@@ -300,7 +303,7 @@ body {
 .bot-cmd {
   background: var(--surface-inset);
   padding: 2px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   color: var(--accent-signal);
   font-family: var(--font-mono);
   user-select: text;
@@ -352,7 +355,7 @@ body {
   color: var(--accent-cool);
   background: var(--accent-cool-bg);
   padding: 2px 6px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   flex-shrink: 0;
 }
 .b64-val {
@@ -473,6 +476,19 @@ body {
 .stats-panel {
   padding: 16px;
   margin-bottom: 14px;
+}
+.stats-panel:empty {
+  min-height: 280px;
+}
+@media (min-width: 1024px) {
+  .stats-panel:empty {
+    min-height: 188px;
+  }
+}
+@media (min-width: 1168px) {
+  .stats-panel:empty {
+    min-height: 152px;
+  }
 }
 .stats-layout {
   display: grid;
@@ -616,6 +632,14 @@ body {
   flex-direction: column;
   gap: 10px;
 }
+.filter-bar:empty {
+  min-height: 156px;
+}
+@media (min-width: 1168px) {
+  .filter-bar:empty {
+    min-height: 112px;
+  }
+}
 .filter-row {
   display: flex;
   flex-wrap: wrap;
@@ -736,6 +760,9 @@ body {
   border-radius: var(--radius-md);
   margin-bottom: 16px;
 }
+.tip-banner:empty {
+  min-height: 42px;
+}
 
 /* --------------------------------------------------------------------------
    Card Grids（支援卡 / P 卡）
@@ -744,6 +771,9 @@ body {
   display: grid;
   gap: 14px;
   animation: gkFadeSlideIn var(--dur-enter) var(--ease-enter);
+}
+.card-grid:empty {
+  min-height: 100vh;
 }
 .card-grid.mode-support {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -882,7 +912,7 @@ body {
   font-size: 10px;
   font-weight: 800;
   padding: 2px 7px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   letter-spacing: 0.04em;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
 }
@@ -895,7 +925,7 @@ body {
   font-size: 10px;
   font-weight: 800;
   padding: 2px 7px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
 }
 .attr-vo { background: var(--vo); color: var(--vo-ink); }
@@ -1036,7 +1066,7 @@ body {
   font-size: 10px;
   font-weight: 800;
   padding: 2px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
 }
 
 .c-card-footer {
@@ -1554,7 +1584,7 @@ dialog.native-modal[data-closing] {
 }
 .shot-lv-btn {
   min-height: 28px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--border-hairline);
   background: var(--surface-inset);
   color: var(--text-secondary);
@@ -1571,7 +1601,7 @@ dialog.native-modal[data-closing] {
 .shot-cand-select {
   width: 100%;
   min-height: 32px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--border-subtle);
   background: var(--surface-inset);
   color: var(--text-main);

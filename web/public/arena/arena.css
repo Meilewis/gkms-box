@@ -814,7 +814,7 @@ button:disabled,
   padding: 2px 4px;
   font-size: 10.5px;
   font-weight: 600;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: var(--surface-inset);
   color: var(--text-muted);
   border: 1px dashed var(--border-subtle);
@@ -1448,7 +1448,7 @@ dialog.deck-lib-dialog {
   align-items: center;
   gap: 4px;
   padding: 2px 7px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: var(--surface-2);
   border: 1px solid var(--border-hairline);
   font-size: 11px;
@@ -1595,7 +1595,7 @@ dialog.deck-lib-dialog {
 
 .log-card-chip {
   padding: 2px 7px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: var(--surface-2);
   border: 1px solid var(--border-hairline);
   font-size: 11px;
@@ -2432,6 +2432,18 @@ footer a:hover {
     height: 38px;
     min-height: 38px;
   }
+}
+
+#stageEnvironment:empty {
+  min-height: 96px;
+}
+
+#pItemsHost:empty {
+  min-height: 116px;
+}
+
+#skillGroupsHost:empty {
+  min-height: 420px;
 }
 
 @media (pointer: coarse) {

@@ -4,17 +4,23 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>学园偶像大师 BOX 共享与绑定工具</title>
-  <link rel="stylesheet" href="./tokens.css?v=20261206-v12">
-  <link rel="stylesheet" href="./styles.css?v=20261206-v12">
-  <link rel="modulepreload" href="./js/core.js?v=20261206-v12">
-  <link rel="modulepreload" href="./js/modals.js?v=20261206-v12">
-  <link rel="modulepreload" href="./js/storage.js?v=20261206-v12">
-  <link rel="modulepreload" href="./js/panels.js?v=20261206-v12">
-  <link rel="modulepreload" href="./js/card-grid.js?v=20261206-v12">
-  <link rel="modulepreload" href="./js/share-import.js?v=20261206-v12">
-  <link rel="modulepreload" href="./js/screenshot.js?v=20261206-v12">
-  <link rel="modulepreload" href="./js/export-image.js?v=20261206-v12">
-  <link rel="modulepreload" href="./js/events.js?v=20261206-v12">
+  <meta name="description" content="学园偶像大师（Gakuen Idolmaster）离线可用 BOX 共享与绑定工具，支持支援卡（S卡）与角色皮肤（P卡）录入、截图识别导入、汇总长图导出、HIF 参数编码及 QQ 机器人 9 位短码绑定。">
+  <link rel="stylesheet" href="./tokens.css?v=20261206-v13">
+  <link rel="stylesheet" href="./styles.css?v=20261206-v13">
+  <link rel="modulepreload" href="./js/core.js?v=20261206-v13">
+  <link rel="modulepreload" href="./js/modals.js?v=20261206-v13">
+  <link rel="modulepreload" href="./js/storage.js?v=20261206-v13">
+  <link rel="modulepreload" href="./js/panels.js?v=20261206-v13">
+  <link rel="modulepreload" href="./js/card-grid.js?v=20261206-v13">
+  <link rel="modulepreload" href="./js/share-import.js?v=20261206-v13">
+  <link rel="modulepreload" href="./js/screenshot.js?v=20261206-v13">
+  <link rel="modulepreload" href="./js/export-image.js?v=20261206-v13">
+  <link rel="modulepreload" href="./js/events.js?v=20261206-v13">
+  <link rel="preload" href="./data/meta.json" as="fetch" crossorigin>
+  <link rel="preload" href="./data/characters.json" as="fetch" crossorigin>
+  <link rel="preload" href="./data/support.json" as="fetch" crossorigin>
+  <link rel="preload" href="./data/cidol.json" as="fetch" crossorigin>
+  <link rel="preload" href="./data/asset-manifest.json" as="fetch" crossorigin>
 </head>
 <body>
   <a href="#cardGrid" class="skip-link visually-hidden">跳到主要内容</a>
@@ -25,7 +31,7 @@
         <h1>学园偶像大师 BOX 共享工具</h1>
         <p class="subtitle">
           离线可用 · 零外部依赖 · 支持点击录入、支援卡截图导入（支持长图与分段截图）与 QQ 机器人绑定短码
-          <span id="metaSummary" class="meta-pill">正在加载卡池目录...</span>
+          <span id="metaSummary" class="meta-pill">收录 S卡 — / P卡 —（正在加载目录…）</span>
         </p>
       </div>
 
@@ -33,7 +39,7 @@
         <div class="export-img-row">
           <button id="btnExportCurrentImg" type="button" class="btn btn-primary" disabled>
             <span class="btn-icon" aria-hidden="true">🖼</span>
-            <span id="btnExportCurrentLabel">生成当前页汇总图</span>
+            <span id="btnExportCurrentLabel">生成 S卡汇总长图</span>
           </button>
           <button id="btnExportAllImg" type="button" class="btn btn-accent" disabled>
             <span class="btn-icon" aria-hidden="true">✨</span>
@@ -66,12 +72,12 @@
         <div class="b64-row">
           <button type="button" class="b64-chip" id="chipCopySupport" title="点击复制支援卡 Base64 代码">
             <span class="b64-tag">S卡代码</span>
-            <span id="supportCodePreview" class="b64-val">暂无持有卡片</span>
+            <span id="supportCodePreview" class="b64-val">暂无持有支援卡</span>
             <span class="b64-copy">复制</span>
           </button>
           <button type="button" class="b64-chip" id="chipCopyCidol" title="点击复制角色与皮肤 Base64 代码">
             <span class="b64-tag">P卡代码</span>
-            <span id="cidolCodePreview" class="b64-val">暂无持有角色</span>
+            <span id="cidolCodePreview" class="b64-val">暂无持有角色皮肤</span>
             <span class="b64-copy">复制</span>
           </button>
         </div>
@@ -203,10 +209,10 @@
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script src="./codec.js?v=20261206-v12"></script>
-  <script src="./hif-params-codec.js?v=20261206-v12"></script>
-  <script src="./canvas-export.js?v=20261206-v12"></script>
-  <script src="./screenshot-importer.js?v=20261206-v12"></script>
-  <script type="module" src="./js/main.js?v=20261206-v12"></script>
+  <script defer src="./codec.js?v=20261206-v13"></script>
+  <script defer src="./hif-params-codec.js?v=20261206-v13"></script>
+  <script defer fetchpriority="low" src="./canvas-export.js?v=20261206-v13"></script>
+  <script defer fetchpriority="low" src="./screenshot-importer.js?v=20261206-v13"></script>
+  <script type="module" src="./js/main.js?v=20261206-v13"></script>
 </body>
 </html>

@@ -1,6 +1,6 @@
-import { renderCardGrid } from './card-grid.js?v=20261206-v12';
-import { Codec, HifParams, copyClipboard, el, escapeHtml, showToast, state, toggleArrayItem } from './core.js?v=20261206-v12';
-import { getCidolExportString, getSupportExportString, saveHifAttachState, saveHifParamsState } from './storage.js?v=20261206-v12';
+import { renderCardGrid } from './card-grid.js?v=20261206-v13';
+import { Codec, HifParams, copyClipboard, el, escapeHtml, showToast, state, toggleArrayItem } from './core.js?v=20261206-v13';
+import { getCidolExportString, getSupportExportString, saveHifAttachState, saveHifParamsState } from './storage.js?v=20261206-v13';
 
 export function renderHeaderActions() {
   const supCode = getSupportExportString();

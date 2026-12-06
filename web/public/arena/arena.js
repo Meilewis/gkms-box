@@ -1,5 +1,5 @@
-import * as Core from './core.bundle.js?v=20261206-v12';
-import { previewStages, stageEnvironments } from './stage-environments.js?v=20261206-v12';
+import * as Core from './core.bundle.js?v=20261206-v13';
+import { previewStages, stageEnvironments } from './stage-environments.js?v=20261206-v13';
 import {
   ASSET_VER,
   INDICATION_ZH,
@@ -15,9 +15,9 @@ import {
   iconImg,
   normalizeCustObject,
   pctFmt,
-} from './arena-i18n.js?v=20261206-v12';
-import { createModals } from './arena-modals.js?v=20261206-v12';
-import { createResultsView } from './arena-results.js?v=20261206-v12';
+} from './arena-i18n.js?v=20261206-v13';
+import { createModals } from './arena-modals.js?v=20261206-v13';
+import { createResultsView } from './arena-results.js?v=20261206-v13';
 
 const $ = (id) => document.getElementById(id);
 const {

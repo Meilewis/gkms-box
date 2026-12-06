@@ -1,11 +1,11 @@
-import { setSupportBreakLevel, toggleCidolOwned } from './card-grid.js?v=20261206-v12';
-import { HifParams, copyClipboard, el, hasOwn, showToast, state } from './core.js?v=20261206-v12';
-import { handleExportImage } from './export-image.js?v=20261206-v12';
-import { closeModal, openModal, wireNativeModals } from './modals.js?v=20261206-v12';
-import { renderAll } from './panels.js?v=20261206-v12';
-import { handleConfirmShotImport, processShotFiles, resetScreenshotModalState } from './screenshot.js?v=20261206-v12';
-import { handleImport, publishShortCode } from './share-import.js?v=20261206-v12';
-import { getAllMaxSupportExportString, getCidolExportString, getSupportExportString, saveCidolState, saveHifParamsState, saveSupportState } from './storage.js?v=20261206-v12';
+import { setSupportBreakLevel, toggleCidolOwned } from './card-grid.js?v=20261206-v13';
+import { HifParams, copyClipboard, el, hasOwn, showToast, state } from './core.js?v=20261206-v13';
+import { handleExportImage } from './export-image.js?v=20261206-v13';
+import { closeModal, openModal, wireNativeModals } from './modals.js?v=20261206-v13';
+import { renderAll } from './panels.js?v=20261206-v13';
+import { handleConfirmShotImport, processShotFiles, resetScreenshotModalState } from './screenshot.js?v=20261206-v13';
+import { handleImport, publishShortCode } from './share-import.js?v=20261206-v13';
+import { getAllMaxSupportExportString, getCidolExportString, getSupportExportString, saveCidolState, saveHifParamsState, saveSupportState } from './storage.js?v=20261206-v13';
 
 export function bindGlobalEvents() {
   document.querySelectorAll('.tab-btn').forEach((btn) => {

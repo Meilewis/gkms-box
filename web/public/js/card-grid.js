@@ -1,6 +1,6 @@
-import { HifParams, el, escapeHtml, hasOwn, showToast, state } from './core.js?v=20261206-v12';
-import { renderHeaderActions, renderStatsPanel, updateHifParamsPanelUi } from './panels.js?v=20261206-v12';
-import { saveCidolState, saveHifParamsState, saveSupportState } from './storage.js?v=20261206-v12';
+import { HifParams, el, escapeHtml, hasOwn, showToast, state } from './core.js?v=20261206-v13';
+import { renderHeaderActions, renderStatsPanel, updateHifParamsPanelUi } from './panels.js?v=20261206-v13';
+import { saveCidolState, saveHifParamsState, saveSupportState } from './storage.js?v=20261206-v13';
 
 export function getFilteredSupportCards() {
   const f = state.filters;
