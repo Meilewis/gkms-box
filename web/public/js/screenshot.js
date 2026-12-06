@@ -1,7 +1,7 @@
-import { ScreenshotImporter, el, escapeHtml, fetchJsonSafe, showToast, state } from './core.js?v=20261203-v10';
-import { closeModal } from './modals.js?v=20261203-v10';
-import { renderAll } from './panels.js?v=20261203-v10';
-import { saveSupportState } from './storage.js?v=20261203-v10';
+import { ScreenshotImporter, el, escapeHtml, fetchJsonSafe, showToast, state } from './core.js?v=20261206-v12';
+import { closeModal } from './modals.js?v=20261206-v12';
+import { renderAll } from './panels.js?v=20261206-v12';
+import { saveSupportState } from './storage.js?v=20261206-v12';
 
 export function resetScreenshotModalState() {
   state.shotRunId += 1;
@@ -107,7 +107,7 @@ function renderShotResults() {
       const lvBtns = [0, 1, 2, 3, 4]
         .map(
           (lv) =>
-            `<button type="button" class="shot-lv-btn ${item.breakLevel === lv ? 'active' : ''}" data-shot-idx="${idx}" data-shot-lv="${lv}">${lv}破</button>`
+            `<button type="button" class="shot-lv-btn ${item.breakLevel === lv ? 'active' : ''}" data-shot-idx="${idx}" data-shot-lv="${lv}" aria-pressed="${item.breakLevel === lv ? 'true' : 'false'}">${lv}破</button>`
         )
         .join('');
 
@@ -123,7 +123,7 @@ function renderShotResults() {
           ${thumbHtml}
           <div class="shot-card-name" title="${escapeHtml(cardName)}">${escapeHtml(cardName)}</div>
           <div class="shot-lv-row">${lvBtns}</div>
-          ${candOptions ? `<select class="shot-cand-select" data-shot-cand="${idx}" title="识别偏差时可点此切换候选卡">${candOptions}</select>` : ''}
+          ${candOptions ? `<select class="shot-cand-select" data-shot-cand="${idx}" aria-label="切换 ${escapeHtml(cardName)} 的候选支援卡" title="识别偏差时可点此切换候选卡">${candOptions}</select>` : ''}
         </div>
       `;
     })
@@ -154,7 +154,9 @@ function renderShotResults() {
         const chk = cardEl.querySelector(`[data-shot-toggle="${idx}"]`);
         if (chk) chk.checked = true;
         cardEl.querySelectorAll('.shot-lv-btn').forEach((b) => {
-          b.classList.toggle('active', Number(b.getAttribute('data-shot-lv')) === lv);
+          const isMatch = Number(b.getAttribute('data-shot-lv')) === lv;
+          b.classList.toggle('active', isMatch);
+          b.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
         });
       }
       updateShotConfirmButton();

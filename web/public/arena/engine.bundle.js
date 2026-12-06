@@ -1,4 +1,4 @@
-import * as Core from './core.bundle.js?v=20261203-v10';
+import * as Core from './core.bundle.js?v=20261206-v12';
 
 function buildConfig(stage, loadout) {
   return new Core.IdolStageConfig(

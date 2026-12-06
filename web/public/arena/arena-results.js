@@ -12,7 +12,7 @@ import {
   loadCanvasIcon,
   normalizeCustObject,
   numFmt,
-} from './arena-i18n.js?v=20261203-v10';
+} from './arena-i18n.js?v=20261206-v12';
 
 const HISTORY_STORAGE_KEY = 'gkms-box.arena.history.v1';
 const SAVED_STORAGE_KEY = 'gkms-box.arena.saved.v1';
@@ -1254,6 +1254,7 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
           const renForm = el('form', '', 'lib-rename-form');
           const inp = el('input');
           inp.type = 'text';
+          inp.setAttribute('aria-label', '卡组备注名');
           inp.value = item.name || '';
           inp.placeholder = '输入卡组备注名';
           const okBtn = el('button', '保存', 'mini-btn');
@@ -1359,6 +1360,7 @@ export function createResultsView(Core, { onLoadHistoryItem, onApplyOptimizedPar
       const backupBody = el('div', '', 'lib-backup-body');
       const area = el('textarea');
       area.rows = 3;
+      area.setAttribute('aria-label', '卡组备份 JSON 数据');
       area.placeholder = '点击「生成备份」导出 JSON，或粘贴之前导出的 JSON 后点击「合并导入」';
       const msg = el('p', '', 'sub');
       const btnRow = el('div', '', 'filter-group');

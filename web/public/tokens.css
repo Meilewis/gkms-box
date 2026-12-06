@@ -4,12 +4,14 @@
 
 :root {
   color-scheme: dark;
+  accent-color: var(--accent-cool-strong);
 
   /* 表面明度阶梯（以微弱明度差与留白区分层级，减少硬边框嵌套） */
   --surface-0: #0b1019;
   --surface-1: #121926;
   --surface-2: #182233;
   --surface-3: #202d42;
+  --surface-3-hover: #283a56;
   --surface-inset: #0e1420;
   --surface-glass: rgba(16, 22, 34, 0.94);
   --surface-backdrop: rgba(5, 8, 16, 0.8);
@@ -28,37 +30,74 @@
   /* 双色温语义分工：冷色中性强调（聚焦/取景/数据） vs 主信号色（核心 CTA/关键提醒） */
   --accent-cool: #7cc4fa;
   --accent-cool-strong: #38bdf8;
+  --accent-cool-ink: #081524;
   --accent-cool-bg: rgba(56, 189, 248, 0.14);
   --accent-cool-border: rgba(124, 196, 250, 0.42);
 
   --accent-signal: #f4b942;
   --accent-signal-hover: #fbcb62;
   --accent-signal-ink: #1a1306;
+  --accent-signal-soft-ink: #fef3c7;
   --accent-signal-bg: rgba(244, 185, 66, 0.14);
   --accent-signal-border: rgba(244, 185, 66, 0.46);
 
   /* 状态语义色 */
   --state-ok: #4ade80;
+  --state-ok-ink: #bbf7d0;
   --state-ok-bg: rgba(74, 222, 128, 0.14);
   --state-ok-border: rgba(74, 222, 128, 0.4);
   --state-danger: #f87171;
+  --state-danger-ink: #fecaca;
   --state-danger-bg: rgba(248, 113, 113, 0.12);
   --state-danger-border: rgba(248, 113, 113, 0.34);
+  --state-danger-solid: #dc2626;
+  --on-danger-solid: #ffffff;
 
   /* 学马仕固有游戏语义色（流派 + 三维） */
   --sense: #f472b6;
+  --sense-surface: #9d174d;
+  --sense-ink: #fce7f3;
   --sense-bg: rgba(244, 114, 182, 0.16);
   --logic: #38bdf8;
+  --logic-surface: #0369a1;
+  --logic-ink: #e0f2fe;
   --logic-bg: rgba(56, 189, 248, 0.16);
   --anomaly: #c084fc;
+  --anomaly-surface: #7e22ce;
+  --anomaly-ink: #f3e8ff;
   --anomaly-bg: rgba(192, 132, 252, 0.18);
   --common: #34d399;
+  --common-surface: #0f766e;
+  --common-ink: #ccfbf1;
   --common-bg: rgba(52, 211, 153, 0.16);
 
+  --plan-sense-grad: linear-gradient(135deg, #2d1424 0%, #151a2a 60%, var(--surface-1) 100%);
+  --plan-logic-grad: linear-gradient(135deg, #0f253c 0%, #141d2e 60%, var(--surface-1) 100%);
+  --plan-anomaly-grad: linear-gradient(135deg, #25153b 0%, #161a2d 60%, var(--surface-1) 100%);
+  --plan-common-grad: linear-gradient(135deg, #0e2a26 0%, #141e2e 60%, var(--surface-1) 100%);
+
   --vo: #f06578;
+  --vo-bg: rgba(240, 101, 120, 0.22);
+  --vo-ink: #1f060b;
+  --vo-soft-ink: #fecdd3;
   --da: #5aa5ff;
+  --da-bg: rgba(90, 165, 255, 0.22);
+  --da-ink: #091526;
+  --da-soft-ink: #dbeafe;
   --vi: #eab949;
+  --vi-bg: rgba(234, 185, 73, 0.22);
+  --vi-ink: #1f1706;
+  --vi-soft-ink: #fef3c7;
   --as: #34d399;
+  --as-bg: rgba(52, 211, 153, 0.2);
+  --as-ink: #06281b;
+  --as-soft-ink: #d1fae5;
+
+  /* 稀有度与图表语义微调 */
+  --rarity-ssr-bg: #263b5e;
+  --rarity-sr-bg: #3b2d12;
+  --chart-cool-end: #3567b8;
+  --chart-signal-end: #c98614;
 
   /* 字体与节奏 */
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
@@ -99,6 +138,51 @@
 /* 等宽数字工具类 */
 .tnum {
   font-variant-numeric: tabular-nums;
+}
+
+/* 屏幕阅读器保留但视觉隐藏（聚焦跳链时自动现身） */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.skip-link:focus-visible {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 9999;
+  padding: 8px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-signal);
+  color: var(--accent-signal-ink);
+  font-weight: 800;
+  font-size: 13px;
+  text-decoration: none;
+  box-shadow: var(--shadow-float);
+}
+
+/* Windows 高对比度模式 (Forced Colors) 基础兜底 */
+@media (forced-colors: active) {
+  .glass-panel,
+  .panel,
+  dialog,
+  button,
+  input,
+  select,
+  textarea {
+    border: 1px solid ButtonBorder;
+  }
+  :where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
 }
 
 /* 减弱动态无障碍兜底 */

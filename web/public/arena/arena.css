@@ -278,7 +278,7 @@ button:disabled,
 
 .danger-btn {
   background: var(--state-danger-bg);
-  color: #fecaca;
+  color: var(--state-danger-ink);
   border-color: var(--state-danger-border);
   box-shadow: none;
 }
@@ -417,28 +417,28 @@ button:disabled,
 
 .plan-badge.plan-sense {
   background: linear-gradient(135deg, rgba(131, 24, 67, 0.88), rgba(157, 23, 77, 0.92));
-  color: #ffe4ef;
+  color: var(--sense-ink);
   border-color: rgba(244, 114, 182, 0.72);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
 .plan-badge.plan-logic {
   background: linear-gradient(135deg, rgba(12, 74, 110, 0.88), rgba(3, 105, 161, 0.92));
-  color: #e0f2fe;
+  color: var(--logic-ink);
   border-color: rgba(56, 189, 248, 0.72);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
 .plan-badge.plan-anomaly {
   background: linear-gradient(135deg, rgba(76, 29, 149, 0.88), rgba(126, 34, 206, 0.92));
-  color: #f3e8ff;
+  color: var(--anomaly-ink);
   border-color: rgba(192, 132, 252, 0.76);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
 .plan-badge.plan-free {
   background: linear-gradient(135deg, rgba(19, 78, 74, 0.88), rgba(15, 118, 110, 0.92));
-  color: #ccfbf1;
+  color: var(--common-ink);
   border-color: rgba(52, 211, 153, 0.7);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
@@ -799,8 +799,8 @@ button:disabled,
   position: absolute;
   top: 4px;
   right: 4px;
-  background: #dc2626;
-  color: #fff;
+  background: var(--state-danger-solid);
+  color: var(--on-danger-solid);
   font-size: 10px;
   font-weight: 800;
   padding: 1px 5px;
@@ -1050,7 +1050,7 @@ progress {
 }
 
 .chart span {
-  background: linear-gradient(180deg, var(--accent-cool), #3567b8);
+  background: linear-gradient(180deg, var(--accent-cool), var(--chart-cool-end));
   border-radius: 4px 4px 0 0;
   transition: height var(--dur-enter) var(--ease-spring), filter var(--dur-micro) var(--ease-spring);
 }
@@ -1060,7 +1060,7 @@ progress {
 }
 
 .chart span.mean-bin {
-  background: linear-gradient(180deg, var(--accent-signal), #c98614);
+  background: linear-gradient(180deg, var(--accent-signal), var(--chart-signal-end));
 }
 
 .curve-svg {
@@ -1234,7 +1234,7 @@ dialog.deck-lib-dialog {
   border-radius: var(--radius-md);
   background: var(--state-ok-bg);
   border: 1px solid var(--state-ok-border);
-  color: #bbf7d0;
+  color: var(--state-ok-ink);
   font-size: 12px;
   line-height: 1.45;
 }
@@ -1242,7 +1242,7 @@ dialog.deck-lib-dialog {
 .lib-feedback.is-error {
   background: var(--state-danger-bg);
   border-color: var(--state-danger-border);
-  color: #fecaca;
+  color: var(--state-danger-ink);
 }
 
 .lib-empty {
@@ -1605,7 +1605,7 @@ dialog.deck-lib-dialog {
 .log-card-chip.picked {
   background: var(--state-ok-bg);
   border-color: var(--state-ok-border);
-  color: #bbf7d0;
+  color: var(--state-ok-ink);
   font-weight: 700;
 }
 
@@ -1750,7 +1750,7 @@ dialog.deck-lib-dialog {
   border-radius: var(--radius-sm);
   background: var(--state-ok-bg);
   border: 1px solid var(--state-ok-border);
-  color: #bbf7d0;
+  color: var(--state-ok-ink);
   font-size: 12.5px;
   font-weight: 700;
 }
@@ -2431,5 +2431,16 @@ footer a:hover {
     width: 38px;
     height: 38px;
     min-height: 38px;
+  }
+}
+
+@media (pointer: coarse) {
+  .mini-btn,
+  .filter-chip {
+    min-height: 36px;
+  }
+  .lib-expand-btn {
+    min-width: var(--touch-min);
+    min-height: var(--touch-min);
   }
 }

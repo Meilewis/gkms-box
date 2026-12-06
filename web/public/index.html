@@ -4,19 +4,20 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>学园偶像大师 BOX 共享与绑定工具</title>
-  <link rel="stylesheet" href="./tokens.css?v=20261203-v10">
-  <link rel="stylesheet" href="./styles.css?v=20261203-v10">
-  <link rel="modulepreload" href="./js/core.js?v=20261203-v10">
-  <link rel="modulepreload" href="./js/modals.js?v=20261203-v10">
-  <link rel="modulepreload" href="./js/storage.js?v=20261203-v10">
-  <link rel="modulepreload" href="./js/panels.js?v=20261203-v10">
-  <link rel="modulepreload" href="./js/card-grid.js?v=20261203-v10">
-  <link rel="modulepreload" href="./js/share-import.js?v=20261203-v10">
-  <link rel="modulepreload" href="./js/screenshot.js?v=20261203-v10">
-  <link rel="modulepreload" href="./js/export-image.js?v=20261203-v10">
-  <link rel="modulepreload" href="./js/events.js?v=20261203-v10">
+  <link rel="stylesheet" href="./tokens.css?v=20261206-v12">
+  <link rel="stylesheet" href="./styles.css?v=20261206-v12">
+  <link rel="modulepreload" href="./js/core.js?v=20261206-v12">
+  <link rel="modulepreload" href="./js/modals.js?v=20261206-v12">
+  <link rel="modulepreload" href="./js/storage.js?v=20261206-v12">
+  <link rel="modulepreload" href="./js/panels.js?v=20261206-v12">
+  <link rel="modulepreload" href="./js/card-grid.js?v=20261206-v12">
+  <link rel="modulepreload" href="./js/share-import.js?v=20261206-v12">
+  <link rel="modulepreload" href="./js/screenshot.js?v=20261206-v12">
+  <link rel="modulepreload" href="./js/export-image.js?v=20261206-v12">
+  <link rel="modulepreload" href="./js/events.js?v=20261206-v12">
 </head>
 <body>
+  <a href="#cardGrid" class="skip-link visually-hidden">跳到主要内容</a>
   <div id="app" class="app-shell">
     <header class="top-header glass-panel">
       <div class="brand-block">
@@ -30,24 +31,24 @@
 
       <div class="action-dock">
         <div class="export-img-row">
-          <button id="btnExportCurrentImg" class="btn btn-primary" disabled>
-            <span class="btn-icon">🖼</span>
+          <button id="btnExportCurrentImg" type="button" class="btn btn-primary" disabled>
+            <span class="btn-icon" aria-hidden="true">🖼</span>
             <span id="btnExportCurrentLabel">生成当前页汇总图</span>
           </button>
-          <button id="btnExportAllImg" class="btn btn-accent" disabled>
-            <span class="btn-icon">✨</span>
+          <button id="btnExportAllImg" type="button" class="btn btn-accent" disabled>
+            <span class="btn-icon" aria-hidden="true">✨</span>
             <span id="btnExportAllLabel">导出 S+P 总览图</span>
           </button>
         </div>
 
         <div class="short-bind-row">
-          <button id="btnShortCode" class="btn btn-gold" disabled>
+          <button id="btnShortCode" type="button" class="btn btn-gold" disabled>
             生成并复制 9 位短码 (g########)
           </button>
-          <button id="btnOpenScreenshotImport" class="btn btn-emerald">📷 截图导入 S卡</button>
-          <button id="btnCopyAllMaxSupport" class="btn btn-ghost" disabled title="一键生成并复制全部 S 卡 4 破代码（不会覆盖当前已勾选的 BOX）">🌟 全解锁 S卡</button>
-          <button id="btnOpenImport" class="btn btn-ghost">导入代码 / 短码</button>
-          <button id="btnResetCurrent" class="btn btn-danger-soft">清空当前页</button>
+          <button id="btnOpenScreenshotImport" type="button" class="btn btn-emerald"><span aria-hidden="true">📷</span> 截图导入 S卡</button>
+          <button id="btnCopyAllMaxSupport" type="button" class="btn btn-ghost" disabled title="一键生成并复制全部 S 卡 4 破代码（不会覆盖当前已勾选的 BOX）"><span aria-hidden="true">🌟</span> 全解锁 S卡</button>
+          <button id="btnOpenImport" type="button" class="btn btn-ghost">导入代码 / 短码</button>
+          <button id="btnResetCurrent" type="button" class="btn btn-danger-soft">清空当前页</button>
         </div>
 
         <div id="shortCodeBanner" class="short-banner hidden">
@@ -58,35 +59,35 @@
           <div class="short-banner-bot">
             <span>发给 QQ 机器人绑定：</span>
             <code id="botCmdPreview" class="bot-cmd"></code>
-            <button id="btnCopyBotCmd" class="btn-mini">复制指令</button>
+            <button id="btnCopyBotCmd" type="button" class="btn-mini">复制指令</button>
           </div>
         </div>
 
         <div class="b64-row">
-          <div class="b64-chip" id="chipCopySupport" tabindex="0" role="button" title="点击复制支援卡 Base64 代码">
+          <button type="button" class="b64-chip" id="chipCopySupport" title="点击复制支援卡 Base64 代码">
             <span class="b64-tag">S卡代码</span>
             <span id="supportCodePreview" class="b64-val">暂无持有卡片</span>
             <span class="b64-copy">复制</span>
-          </div>
-          <div class="b64-chip" id="chipCopyCidol" tabindex="0" role="button" title="点击复制角色与皮肤 Base64 代码">
+          </button>
+          <button type="button" class="b64-chip" id="chipCopyCidol" title="点击复制角色与皮肤 Base64 代码">
             <span class="b64-tag">P卡代码</span>
             <span id="cidolCodePreview" class="b64-val">暂无持有角色</span>
             <span class="b64-copy">复制</span>
-          </div>
+          </button>
         </div>
       </div>
     </header>
 
-    <nav class="tab-bar">
-      <button class="tab-btn active" data-tab="support">
+    <nav class="tab-bar" aria-label="主视图">
+      <button type="button" class="tab-btn active" data-tab="support" aria-pressed="true">
         <span>支援卡（S卡）</span>
         <span id="tabCountSupport" class="tab-badge">0/0</span>
       </button>
-      <button class="tab-btn" data-tab="cidol">
+      <button type="button" class="tab-btn" data-tab="cidol" aria-pressed="false">
         <span>角色与皮肤（P卡）</span>
         <span id="tabCountCidol" class="tab-badge">0/0</span>
       </button>
-      <button class="tab-btn" data-tab="hifParams">
+      <button type="button" class="tab-btn" data-tab="hifParams" aria-pressed="false">
         <span>HIF 参数</span>
         <span id="tabCountHifParams" class="tab-badge">默认</span>
       </button>
@@ -95,11 +96,11 @@
 
     <section id="statsPanel" class="stats-panel glass-panel"></section>
 
-    <section id="filterBar" class="filter-bar glass-panel"></section>
+    <search id="filterBar" class="filter-bar glass-panel" aria-label="筛选与搜索"></search>
 
     <div id="tipBanner" class="tip-banner"></div>
 
-    <main id="cardGrid" class="card-grid"></main>
+    <main id="cardGrid" class="card-grid" tabindex="-1"></main>
 
     <footer class="site-footer">
       <p>
@@ -113,15 +114,16 @@
   <dialog id="importModal" class="native-modal" aria-labelledby="importModalTitle" closedby="any">
     <div class="modal-card glass-panel">
       <div class="modal-header">
-        <h3 id="importModalTitle">导入 BOX 代码 / 短码</h3>
+        <h2 id="importModalTitle">导入 BOX 代码 / 短码</h2>
         <button class="modal-close" type="button" aria-label="关闭导入弹窗" data-close-modal="importModal">✕</button>
       </div>
       <div class="modal-body">
-        <p class="modal-desc">
+        <p id="importModalDesc" class="modal-desc">
           支持粘贴 <strong>9 位短码</strong>（如 <code>g52396342</code>），也支持直接粘贴 <strong>S卡或 P卡 Base64 长码</strong>（会自动识别类型并覆盖对应分区）。
         </p>
-        <textarea id="importTextarea" class="import-textarea" rows="5" placeholder="粘贴 g12345678 或 Base64 字符串..." autofocus></textarea>
-        <div id="importError" class="modal-error hidden"></div>
+        <label for="importTextarea" class="visually-hidden">BOX 短码或 Base64 代码</label>
+        <textarea id="importTextarea" class="import-textarea" rows="5" aria-describedby="importModalDesc" placeholder="粘贴 g12345678 或 Base64 字符串..." autofocus></textarea>
+        <div id="importError" class="modal-error hidden" role="alert"></div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-ghost" type="button" data-close-modal="importModal">取消</button>
@@ -134,7 +136,7 @@
   <dialog id="screenshotModal" class="native-modal" aria-labelledby="screenshotModalTitle" closedby="any">
     <div class="modal-card modal-card-wide glass-panel">
       <div class="modal-header">
-        <h3 id="screenshotModalTitle">📷 截图导入支援卡（S卡）</h3>
+        <h2 id="screenshotModalTitle"><span aria-hidden="true">📷</span> 截图导入支援卡（S卡）</h2>
         <button class="modal-close" type="button" aria-label="关闭截图导入弹窗" data-close-modal="screenshotModal">✕</button>
       </div>
       <div class="modal-body">
@@ -147,16 +149,16 @@
           </ul>
         </div>
 
-        <input id="shotFileInput" type="file" accept="image/*" multiple class="hidden">
+        <input id="shotFileInput" type="file" accept="image/*" multiple class="hidden" aria-label="选择支援卡截图文件">
         <div id="shotDropZone" class="shot-dropzone">
-          <div class="shot-drop-icon">🖼</div>
+          <div class="shot-drop-icon" aria-hidden="true">🖼</div>
           <div class="shot-drop-text">点击选择或拖拽支援卡截图到这里</div>
           <div class="shot-drop-sub">支持单张/多张分段截图与滚动长图（PNG / JPG / WebP，支持一次多选）</div>
           <button id="btnPickShots" type="button" class="btn btn-emerald btn-sm">选择截图文件</button>
         </div>
 
-        <div id="shotProgress" class="shot-progress hidden"></div>
-        <div id="shotError" class="modal-error hidden"></div>
+        <div id="shotProgress" class="shot-progress hidden" role="status"></div>
+        <div id="shotError" class="modal-error hidden" role="alert"></div>
 
         <div id="shotReviewSection" class="shot-review-section hidden">
           <div class="shot-toolbar">
@@ -187,7 +189,7 @@
   <dialog id="imageModal" class="native-modal" aria-labelledby="imageModalTitle" closedby="any">
     <div class="modal-card modal-card-wide glass-panel">
       <div class="modal-header">
-        <h3 id="imageModalTitle">生成的汇总长图（手机端可长按保存）</h3>
+        <h2 id="imageModalTitle">生成的汇总长图（手机端可长按保存）</h2>
         <div class="modal-header-actions">
           <a id="btnDownloadImage" class="btn btn-primary btn-sm" download="gkms_box.jpg">下载图片</a>
           <button class="modal-close" type="button" aria-label="关闭预览弹窗" data-close-modal="imageModal">✕</button>
@@ -201,10 +203,10 @@
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script src="./codec.js?v=20261203-v10"></script>
-  <script src="./hif-params-codec.js?v=20261203-v10"></script>
-  <script src="./canvas-export.js?v=20261203-v10"></script>
-  <script src="./screenshot-importer.js?v=20261203-v10"></script>
-  <script type="module" src="./js/main.js?v=20261203-v10"></script>
+  <script src="./codec.js?v=20261206-v12"></script>
+  <script src="./hif-params-codec.js?v=20261206-v12"></script>
+  <script src="./canvas-export.js?v=20261206-v12"></script>
+  <script src="./screenshot-importer.js?v=20261206-v12"></script>
+  <script type="module" src="./js/main.js?v=20261206-v12"></script>
 </body>
 </html>

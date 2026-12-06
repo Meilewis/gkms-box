@@ -1,6 +1,6 @@
-import { renderCardGrid } from './card-grid.js?v=20261203-v10';
-import { Codec, HifParams, copyClipboard, el, escapeHtml, showToast, state, toggleArrayItem } from './core.js?v=20261203-v10';
-import { getCidolExportString, getSupportExportString, saveHifAttachState, saveHifParamsState } from './storage.js?v=20261203-v10';
+import { renderCardGrid } from './card-grid.js?v=20261206-v12';
+import { Codec, HifParams, copyClipboard, el, escapeHtml, showToast, state, toggleArrayItem } from './core.js?v=20261206-v12';
+import { getCidolExportString, getSupportExportString, saveHifAttachState, saveHifParamsState } from './storage.js?v=20261206-v12';
 
 export function renderHeaderActions() {
   const supCode = getSupportExportString();
@@ -95,15 +95,15 @@ function renderHifParamsStatsPanel(panel) {
         </div>
         <div class="hp-code-actions">
           <button id="btnCopyHifParamsCode" type="button" class="btn btn-primary btn-sm" ${code ? '' : 'disabled'}>
-            📋 复制参数码
+            <span aria-hidden="true">📋</span> 复制参数码
           </button>
-          <button id="btnToggleHpImport" type="button" class="btn btn-ghost btn-sm">📥 导入参数码</button>
-          <button id="btnResetHpInline" type="button" class="btn btn-danger-soft btn-sm">↺ 恢复默认</button>
+          <button id="btnToggleHpImport" type="button" class="btn btn-ghost btn-sm" aria-expanded="${state.hifParamImportOpen ? 'true' : 'false'}" aria-controls="hpImportBar"><span aria-hidden="true">📥</span> 导入参数码</button>
+          <button id="btnResetHpInline" type="button" class="btn btn-danger-soft btn-sm"><span aria-hidden="true">↺</span> 恢复默认</button>
         </div>
       </div>
 
       <div id="hpImportBar" class="hp-import-bar ${state.hifParamImportOpen ? '' : 'hidden'}">
-        <input id="hpImportInput" class="search-input" type="text" placeholder="粘贴 hp1_... 参数代码...">
+        <input id="hpImportInput" class="search-input" type="text" aria-label="粘贴 hp1 参数代码" placeholder="粘贴 hp1_... 参数代码...">
         <button id="btnApplyHpImport" type="button" class="btn btn-emerald btn-sm">应用参数码</button>
       </div>
 
@@ -124,7 +124,7 @@ function renderHifParamsStatsPanel(panel) {
           ? `已修改（${changed.changedKeys.length} 项）：${summary}`
           : '所有常量均处于默认值；修改任意数值即可在上方自动生成参数码。'
       )}</div>
-      <div class="hp-rule-note">💡 提示：下方除「回忆加成」外的各项常数均指 <strong>S 卡对应词条的触发次数</strong>，每个词条彼此独立、互不影响（例如「相谈买饮料」与「除开S卡道具获得的所有饮料数量」、「删 A/M 卡」与「删卡总数」均独立计算）。</div>
+      <div class="hp-rule-note"><span aria-hidden="true">💡</span> 提示：下方除「回忆加成」外的各项常数均指 <strong>S 卡对应词条的触发次数</strong>，每个词条彼此独立、互不影响（例如「相谈买饮料」与「除开S卡道具获得的所有饮料数量」、「删 A/M 卡」与「删卡总数」均独立计算）。</div>
     </div>
   `;
 
@@ -138,6 +138,7 @@ function renderHifParamsStatsPanel(panel) {
   el('btnToggleHpImport').addEventListener('click', () => {
     state.hifParamImportOpen = !state.hifParamImportOpen;
     el('hpImportBar').classList.toggle('hidden', !state.hifParamImportOpen);
+    el('btnToggleHpImport').setAttribute('aria-expanded', state.hifParamImportOpen ? 'true' : 'false');
     if (state.hifParamImportOpen) el('hpImportInput').focus();
   });
 
@@ -210,7 +211,7 @@ export function renderStatsPanel() {
           <div class="stat-main-top">
             <div>
               <div class="stat-label">支援卡总收集率</div>
-              <div class="stat-big">${s.owned}<span style="font-size:15px;color:#94a3b8">/${s.total}</span></div>
+              <div class="stat-big">${s.owned}<span class="stat-big-denom">/${s.total}</span></div>
             </div>
             <div class="stat-pct">${s.percent}%</div>
           </div>
@@ -243,7 +244,7 @@ export function renderStatsPanel() {
           <div class="stat-main-top">
             <div>
               <div class="stat-label">P卡与皮肤总收集</div>
-              <div class="stat-big">${c.owned}<span style="font-size:15px;color:#94a3b8">/${c.total}</span></div>
+              <div class="stat-big">${c.owned}<span class="stat-big-denom">/${c.total}</span></div>
             </div>
             <div class="stat-pct">${c.percent}%</div>
           </div>
@@ -254,14 +255,14 @@ export function renderStatsPanel() {
           ${c.byCharacter
             .map(
               (ch) => `
-            <div class="stat-chip clickable ${state.filters.cidolCharacter === ch.code ? 'active-char' : ''}" data-stat-char="${escapeHtml(ch.code)}">
+            <button type="button" class="stat-chip clickable ${state.filters.cidolCharacter === ch.code ? 'active-char' : ''}" data-stat-char="${escapeHtml(ch.code)}" aria-pressed="${state.filters.cidolCharacter === ch.code ? 'true' : 'false'}">
               <div class="stat-chip-row">
                 <span class="stat-chip-name">${escapeHtml(ch.name)}</span>
                 <span class="stat-chip-pct">${ch.percent}%</span>
               </div>
               <div class="stat-chip-num">${ch.owned}/${ch.total}（点按筛选）</div>
               <div class="meter-track"><div class="meter-fill" style="width:${ch.percent}%"></div></div>
-            </div>
+            </button>
           `
             )
             .join('')}
@@ -278,8 +279,29 @@ export function renderStatsPanel() {
   }
 }
 
+function captureFilterFocusSelector(bar) {
+  const active = document.activeElement;
+  if (!(active instanceof Element) || !bar.contains(active)) return '';
+  const esc = (v) => (window.CSS && typeof CSS.escape === 'function' ? CSS.escape(v) : v);
+  if (active.id) return `#${esc(active.id)}`;
+  for (const attr of [
+    'data-s-rarity',
+    'data-s-attr',
+    'data-s-plan',
+    'data-s-owned',
+    'data-c-char',
+    'data-c-var',
+    'data-c-plan',
+    'data-c-owned',
+  ]) {
+    if (active.hasAttribute(attr)) {
+      return `[${attr}="${esc(active.getAttribute(attr) || '')}"]`;
+    }
+  }
+  return '';
+}
 
-function renderFilterBar() {
+function renderFilterBar(restoreSelector = '') {
   const bar = el('filterBar');
   if (state.activeTab === 'hifParams') {
     bar.classList.add('hidden');
@@ -294,61 +316,65 @@ function renderFilterBar() {
       <div class="filter-row">
         <div class="filter-group">
           <span class="filter-group-label">稀有度</span>
-          <button class="f-btn ${f.supportRarity.includes('3') ? 'active-ssr' : ''}" data-s-rarity="3">SSR</button>
-          <button class="f-btn ${f.supportRarity.includes('2') ? 'active-sr' : ''}" data-s-rarity="2">SR</button>
+          <button type="button" class="f-btn ${f.supportRarity.includes('3') ? 'active-ssr' : ''}" data-s-rarity="3" aria-pressed="${f.supportRarity.includes('3') ? 'true' : 'false'}">SSR</button>
+          <button type="button" class="f-btn ${f.supportRarity.includes('2') ? 'active-sr' : ''}" data-s-rarity="2" aria-pressed="${f.supportRarity.includes('2') ? 'true' : 'false'}">SR</button>
         </div>
         <div class="filter-group">
           <span class="filter-group-label">属性</span>
-          <button class="f-btn ${f.supportAttr.includes('vo') ? 'active-vo' : ''}" data-s-attr="vo">VOCAL</button>
-          <button class="f-btn ${f.supportAttr.includes('da') ? 'active-da' : ''}" data-s-attr="da">DANCE</button>
-          <button class="f-btn ${f.supportAttr.includes('vi') ? 'active-vi' : ''}" data-s-attr="vi">VISUAL</button>
-          <button class="f-btn ${f.supportAttr.includes('as') ? 'active-as' : ''}" data-s-attr="as">ASSIST</button>
+          <button type="button" class="f-btn ${f.supportAttr.includes('vo') ? 'active-vo' : ''}" data-s-attr="vo" aria-pressed="${f.supportAttr.includes('vo') ? 'true' : 'false'}">VOCAL</button>
+          <button type="button" class="f-btn ${f.supportAttr.includes('da') ? 'active-da' : ''}" data-s-attr="da" aria-pressed="${f.supportAttr.includes('da') ? 'true' : 'false'}">DANCE</button>
+          <button type="button" class="f-btn ${f.supportAttr.includes('vi') ? 'active-vi' : ''}" data-s-attr="vi" aria-pressed="${f.supportAttr.includes('vi') ? 'true' : 'false'}">VISUAL</button>
+          <button type="button" class="f-btn ${f.supportAttr.includes('as') ? 'active-as' : ''}" data-s-attr="as" aria-pressed="${f.supportAttr.includes('as') ? 'true' : 'false'}">ASSIST</button>
         </div>
         <div class="filter-group">
           <span class="filter-group-label">流派</span>
-          <button class="f-btn ${f.supportPlan.includes('Sense') ? 'active-sense' : ''}" data-s-plan="Sense">感性 Sense</button>
-          <button class="f-btn ${f.supportPlan.includes('Logic') ? 'active-logic' : ''}" data-s-plan="Logic">理性 Logic</button>
-          <button class="f-btn ${f.supportPlan.includes('Anomaly') ? 'active-anomaly' : ''}" data-s-plan="Anomaly">非凡 Anomaly</button>
-          <button class="f-btn ${f.supportPlan.includes('Common') ? 'active-common' : ''}" data-s-plan="Common">通用</button>
+          <button type="button" class="f-btn ${f.supportPlan.includes('Sense') ? 'active-sense' : ''}" data-s-plan="Sense" aria-pressed="${f.supportPlan.includes('Sense') ? 'true' : 'false'}">感性 Sense</button>
+          <button type="button" class="f-btn ${f.supportPlan.includes('Logic') ? 'active-logic' : ''}" data-s-plan="Logic" aria-pressed="${f.supportPlan.includes('Logic') ? 'true' : 'false'}">理性 Logic</button>
+          <button type="button" class="f-btn ${f.supportPlan.includes('Anomaly') ? 'active-anomaly' : ''}" data-s-plan="Anomaly" aria-pressed="${f.supportPlan.includes('Anomaly') ? 'true' : 'false'}">非凡 Anomaly</button>
+          <button type="button" class="f-btn ${f.supportPlan.includes('Common') ? 'active-common' : ''}" data-s-plan="Common" aria-pressed="${f.supportPlan.includes('Common') ? 'true' : 'false'}">通用</button>
         </div>
       </div>
       <div class="filter-row">
         <div class="filter-group">
           <span class="filter-group-label">持有</span>
-          <button class="f-btn ${f.supportOwnedMode === 'all' ? 'active' : ''}" data-s-owned="all">全部</button>
-          <button class="f-btn ${f.supportOwnedMode === 'owned' ? 'active' : ''}" data-s-owned="owned">已持有</button>
-          <button class="f-btn ${f.supportOwnedMode === 'unowned' ? 'active' : ''}" data-s-owned="unowned">未持有</button>
+          <button type="button" class="f-btn ${f.supportOwnedMode === 'all' ? 'active' : ''}" data-s-owned="all" aria-pressed="${f.supportOwnedMode === 'all' ? 'true' : 'false'}">全部</button>
+          <button type="button" class="f-btn ${f.supportOwnedMode === 'owned' ? 'active' : ''}" data-s-owned="owned" aria-pressed="${f.supportOwnedMode === 'owned' ? 'true' : 'false'}">已持有</button>
+          <button type="button" class="f-btn ${f.supportOwnedMode === 'unowned' ? 'active' : ''}" data-s-owned="unowned" aria-pressed="${f.supportOwnedMode === 'unowned' ? 'true' : 'false'}">未持有</button>
         </div>
-        <input id="supportSearchInput" class="search-input" type="search" placeholder="搜索卡名或编号..." value="${escapeHtml(f.supportQuery)}">
-        <button id="btnResetSupportFilter" class="f-btn">重置筛选</button>
+        <input id="supportSearchInput" class="search-input" type="search" aria-label="搜索支援卡卡名或编号" placeholder="搜索卡名或编号..." value="${escapeHtml(f.supportQuery)}">
+        <button id="btnResetSupportFilter" type="button" class="f-btn">重置筛选</button>
       </div>
     `;
 
     bar.querySelectorAll('[data-s-rarity]').forEach((b) =>
       b.addEventListener('click', () => {
+        const focusSel = captureFilterFocusSelector(bar);
         toggleArrayItem(f.supportRarity, b.getAttribute('data-s-rarity'));
-        renderFilterBar();
+        renderFilterBar(focusSel);
         renderCardGrid();
       })
     );
     bar.querySelectorAll('[data-s-attr]').forEach((b) =>
       b.addEventListener('click', () => {
+        const focusSel = captureFilterFocusSelector(bar);
         toggleArrayItem(f.supportAttr, b.getAttribute('data-s-attr'));
-        renderFilterBar();
+        renderFilterBar(focusSel);
         renderCardGrid();
       })
     );
     bar.querySelectorAll('[data-s-plan]').forEach((b) =>
       b.addEventListener('click', () => {
+        const focusSel = captureFilterFocusSelector(bar);
         toggleArrayItem(f.supportPlan, b.getAttribute('data-s-plan'));
-        renderFilterBar();
+        renderFilterBar(focusSel);
         renderCardGrid();
       })
     );
     bar.querySelectorAll('[data-s-owned]').forEach((b) =>
       b.addEventListener('click', () => {
+        const focusSel = captureFilterFocusSelector(bar);
         f.supportOwnedMode = b.getAttribute('data-s-owned');
-        renderFilterBar();
+        renderFilterBar(focusSel);
         renderCardGrid();
       })
     );
@@ -357,25 +383,26 @@ function renderFilterBar() {
       renderCardGrid();
     });
     el('btnResetSupportFilter').addEventListener('click', () => {
+      const focusSel = captureFilterFocusSelector(bar);
       f.supportRarity = [];
       f.supportAttr = [];
       f.supportPlan = [];
       f.supportOwnedMode = 'all';
       f.supportQuery = '';
-      renderFilterBar();
+      renderFilterBar(focusSel);
       renderCardGrid();
     });
   } else {
     const chars = Object.entries(state.characters);
     bar.innerHTML = `
       <div class="filter-row">
-        <div class="filter-group" style="flex:1">
+        <div class="filter-group filter-group-grow">
           <span class="filter-group-label">偶像</span>
-          <button class="f-btn ${f.cidolCharacter === 'all' ? 'active' : ''}" data-c-char="all">全部角色</button>
+          <button type="button" class="f-btn ${f.cidolCharacter === 'all' ? 'active' : ''}" data-c-char="all" aria-pressed="${f.cidolCharacter === 'all' ? 'true' : 'false'}">全部角色</button>
           ${chars
             .map(
               ([code, name]) =>
-                `<button class="f-btn ${f.cidolCharacter === code ? 'active' : ''}" data-c-char="${escapeHtml(code)}">${escapeHtml(name)}</button>`
+                `<button type="button" class="f-btn ${f.cidolCharacter === code ? 'active' : ''}" data-c-char="${escapeHtml(code)}" aria-pressed="${f.cidolCharacter === code ? 'true' : 'false'}">${escapeHtml(name)}</button>`
             )
             .join('')}
         </div>
@@ -383,52 +410,56 @@ function renderFilterBar() {
       <div class="filter-row">
         <div class="filter-group">
           <span class="filter-group-label">立绘</span>
-          <button class="f-btn ${f.cidolVariant === '1' ? 'active-ssr' : ''}" data-c-var="1">特训后</button>
-          <button class="f-btn ${f.cidolVariant === '0' ? 'active-ssr' : ''}" data-c-var="0">特训前</button>
+          <button type="button" class="f-btn ${f.cidolVariant === '1' ? 'active-ssr' : ''}" data-c-var="1" aria-pressed="${f.cidolVariant === '1' ? 'true' : 'false'}">特训后</button>
+          <button type="button" class="f-btn ${f.cidolVariant === '0' ? 'active-ssr' : ''}" data-c-var="0" aria-pressed="${f.cidolVariant === '0' ? 'true' : 'false'}">特训前</button>
         </div>
         <div class="filter-group">
           <span class="filter-group-label">流派</span>
-          <button class="f-btn ${f.cidolPlan.includes('Sense') ? 'active-sense' : ''}" data-c-plan="Sense">感性</button>
-          <button class="f-btn ${f.cidolPlan.includes('Logic') ? 'active-logic' : ''}" data-c-plan="Logic">理性</button>
-          <button class="f-btn ${f.cidolPlan.includes('Anomaly') ? 'active-anomaly' : ''}" data-c-plan="Anomaly">非凡</button>
+          <button type="button" class="f-btn ${f.cidolPlan.includes('Sense') ? 'active-sense' : ''}" data-c-plan="Sense" aria-pressed="${f.cidolPlan.includes('Sense') ? 'true' : 'false'}">感性</button>
+          <button type="button" class="f-btn ${f.cidolPlan.includes('Logic') ? 'active-logic' : ''}" data-c-plan="Logic" aria-pressed="${f.cidolPlan.includes('Logic') ? 'true' : 'false'}">理性</button>
+          <button type="button" class="f-btn ${f.cidolPlan.includes('Anomaly') ? 'active-anomaly' : ''}" data-c-plan="Anomaly" aria-pressed="${f.cidolPlan.includes('Anomaly') ? 'true' : 'false'}">非凡</button>
         </div>
         <div class="filter-group">
           <span class="filter-group-label">持有</span>
-          <button class="f-btn ${f.cidolOwnedMode === 'all' ? 'active' : ''}" data-c-owned="all">全部</button>
-          <button class="f-btn ${f.cidolOwnedMode === 'owned' ? 'active' : ''}" data-c-owned="owned">已持有</button>
-          <button class="f-btn ${f.cidolOwnedMode === 'unowned' ? 'active' : ''}" data-c-owned="unowned">未持有</button>
+          <button type="button" class="f-btn ${f.cidolOwnedMode === 'all' ? 'active' : ''}" data-c-owned="all" aria-pressed="${f.cidolOwnedMode === 'all' ? 'true' : 'false'}">全部</button>
+          <button type="button" class="f-btn ${f.cidolOwnedMode === 'owned' ? 'active' : ''}" data-c-owned="owned" aria-pressed="${f.cidolOwnedMode === 'owned' ? 'true' : 'false'}">已持有</button>
+          <button type="button" class="f-btn ${f.cidolOwnedMode === 'unowned' ? 'active' : ''}" data-c-owned="unowned" aria-pressed="${f.cidolOwnedMode === 'unowned' ? 'true' : 'false'}">未持有</button>
         </div>
-        <input id="cidolSearchInput" class="search-input" type="search" placeholder="搜索皮肤名或偶像..." value="${escapeHtml(f.cidolQuery)}">
-        <button id="btnResetCidolFilter" class="f-btn">重置筛选</button>
+        <input id="cidolSearchInput" class="search-input" type="search" aria-label="搜索角色皮肤名或偶像" placeholder="搜索皮肤名或偶像..." value="${escapeHtml(f.cidolQuery)}">
+        <button id="btnResetCidolFilter" type="button" class="f-btn">重置筛选</button>
       </div>
     `;
 
     bar.querySelectorAll('[data-c-char]').forEach((b) =>
       b.addEventListener('click', () => {
+        const focusSel = captureFilterFocusSelector(bar);
         f.cidolCharacter = b.getAttribute('data-c-char');
         renderStatsPanel();
-        renderFilterBar();
+        renderFilterBar(focusSel);
         renderCardGrid();
       })
     );
     bar.querySelectorAll('[data-c-var]').forEach((b) =>
       b.addEventListener('click', () => {
+        const focusSel = captureFilterFocusSelector(bar);
         f.cidolVariant = b.getAttribute('data-c-var');
-        renderFilterBar();
+        renderFilterBar(focusSel);
         renderCardGrid();
       })
     );
     bar.querySelectorAll('[data-c-plan]').forEach((b) =>
       b.addEventListener('click', () => {
+        const focusSel = captureFilterFocusSelector(bar);
         toggleArrayItem(f.cidolPlan, b.getAttribute('data-c-plan'));
-        renderFilterBar();
+        renderFilterBar(focusSel);
         renderCardGrid();
       })
     );
     bar.querySelectorAll('[data-c-owned]').forEach((b) =>
       b.addEventListener('click', () => {
+        const focusSel = captureFilterFocusSelector(bar);
         f.cidolOwnedMode = b.getAttribute('data-c-owned');
-        renderFilterBar();
+        renderFilterBar(focusSel);
         renderCardGrid();
       })
     );
@@ -437,14 +468,18 @@ function renderFilterBar() {
       renderCardGrid();
     });
     el('btnResetCidolFilter').addEventListener('click', () => {
+      const focusSel = captureFilterFocusSelector(bar);
       f.cidolCharacter = 'all';
       f.cidolPlan = [];
       f.cidolOwnedMode = 'all';
       f.cidolQuery = '';
       renderStatsPanel();
-      renderFilterBar();
+      renderFilterBar(focusSel);
       renderCardGrid();
     });
+  }
+  if (restoreSelector) {
+    bar.querySelector(restoreSelector)?.focus({ preventScroll: true });
   }
 }
 
@@ -471,7 +506,9 @@ function renderTipBanner() {
 
 export function renderAll() {
   document.querySelectorAll('.tab-btn').forEach((btn) => {
-    btn.classList.toggle('active', btn.getAttribute('data-tab') === state.activeTab);
+    const isActive = btn.getAttribute('data-tab') === state.activeTab;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
   });
   renderHeaderActions();
   renderStatsPanel();

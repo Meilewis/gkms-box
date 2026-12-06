@@ -1,5 +1,5 @@
-import * as Core from './core.bundle.js?v=20261203-v10';
-import { previewStages, stageEnvironments } from './stage-environments.js?v=20261203-v10';
+import * as Core from './core.bundle.js?v=20261206-v12';
+import { previewStages, stageEnvironments } from './stage-environments.js?v=20261206-v12';
 import {
   ASSET_VER,
   INDICATION_ZH,
@@ -15,9 +15,9 @@ import {
   iconImg,
   normalizeCustObject,
   pctFmt,
-} from './arena-i18n.js?v=20261203-v10';
-import { createModals } from './arena-modals.js?v=20261203-v10';
-import { createResultsView } from './arena-results.js?v=20261203-v10';
+} from './arena-i18n.js?v=20261206-v12';
+import { createModals } from './arena-modals.js?v=20261206-v12';
+import { createResultsView } from './arena-results.js?v=20261206-v12';
 
 const $ = (id) => document.getElementById(id);
 const {
@@ -425,6 +425,8 @@ function renderStageHeader(stage, config) {
   if (isContest) {
     $('modeCount').classList.toggle('active', !enterPercents);
     $('modePercent').classList.toggle('active', enterPercents);
+    $('modeCount').setAttribute('aria-pressed', String(!enterPercents));
+    $('modePercent').setAttribute('aria-pressed', String(enterPercents));
     $('supportBonusWrap').hidden = enterPercents;
   }
   $('supportBonus').disabled = !isContest || enterPercents;
@@ -487,6 +489,7 @@ function renderExamPanel(stage) {
     });
     if (pDrinkTurns[idx] > turnTypes.length) pDrinkTurns[idx] = 0;
     const turnSel = el('select');
+    turnSel.setAttribute('aria-label', `饮料 ${idx + 1} 饮用回合`);
     turnSel.add(new Option('自动规划回合', '0'));
     for (let t = 1; t <= turnTypes.length; t++) turnSel.add(new Option(`第 ${t} 回合饮用`, String(t)));
     turnSel.value = String(pDrinkTurns[idx] || 0);
@@ -770,6 +773,8 @@ function renderRunControls() {
   const isManual = simStrategy === 'manual';
   $('stratAuto').classList.toggle('active', !isManual);
   $('stratManual').classList.toggle('active', isManual);
+  $('stratAuto').setAttribute('aria-pressed', String(!isManual));
+  $('stratManual').setAttribute('aria-pressed', String(isManual));
   $('runsWrap').hidden = isManual;
   $('suggestWrap').hidden = !isManual;
   $('run').textContent = isManual ? (manualAbort ? '重新开始手动推演' : '开始手动推演') : '开始模拟';

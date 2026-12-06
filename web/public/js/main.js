@@ -1,7 +1,7 @@
-import { el, escapeHtml, fetchJsonSafe, state } from './core.js?v=20261203-v10';
-import { bindGlobalEvents } from './events.js?v=20261203-v10';
-import { renderAll } from './panels.js?v=20261203-v10';
-import { loadLocalState } from './storage.js?v=20261203-v10';
+import { el, escapeHtml, fetchJsonSafe, state } from './core.js?v=20261206-v12';
+import { bindGlobalEvents } from './events.js?v=20261206-v12';
+import { renderAll } from './panels.js?v=20261206-v12';
+import { loadLocalState } from './storage.js?v=20261206-v12';
 
 async function init() {
   bindGlobalEvents();

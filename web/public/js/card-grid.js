@@ -1,6 +1,6 @@
-import { HifParams, el, escapeHtml, hasOwn, showToast, state } from './core.js?v=20261203-v10';
-import { renderHeaderActions, renderStatsPanel, updateHifParamsPanelUi } from './panels.js?v=20261203-v10';
-import { saveCidolState, saveHifParamsState, saveSupportState } from './storage.js?v=20261203-v10';
+import { HifParams, el, escapeHtml, hasOwn, showToast, state } from './core.js?v=20261206-v12';
+import { renderHeaderActions, renderStatsPanel, updateHifParamsPanelUi } from './panels.js?v=20261206-v12';
+import { saveCidolState, saveHifParamsState, saveSupportState } from './storage.js?v=20261206-v12';
 
 export function getFilteredSupportCards() {
   const f = state.filters;
@@ -77,7 +77,9 @@ function patchSupportCardDom(key) {
     badge.className = `lv-badge ${lv === -1 ? 'off' : lv === 4 ? 'max' : 'on'}`;
   }
   wrap.querySelectorAll('.quick-lv-btn').forEach((btn) => {
-    btn.classList.toggle('active', Number(btn.getAttribute('data-quick-lv')) === lv);
+    const isMatch = Number(btn.getAttribute('data-quick-lv')) === lv;
+    btn.classList.toggle('active', isMatch);
+    btn.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
   });
   return true;
 }
@@ -190,7 +192,7 @@ export function renderCardGrid() {
               ${quickLevels
                 .map(
                   (qIdx) =>
-                    `<button type="button" class="quick-lv-btn ${lv === qIdx ? 'active' : ''}" data-quick-lv="${qIdx}">${base + qIdx * 5}</button>`
+                    `<button type="button" class="quick-lv-btn ${lv === qIdx ? 'active' : ''}" data-quick-lv="${qIdx}" aria-pressed="${lv === qIdx ? 'true' : 'false'}" aria-label="${escapeHtml(c.name)} 设为 ${base + qIdx * 5} 级">${base + qIdx * 5}</button>`
                 )
                 .join('')}
             </div>
@@ -231,7 +233,7 @@ export function renderCardGrid() {
         const btnLabel = paramsCode ? '📋 复制配卡指令 (含参数)' : '📋 复制配卡指令';
 
         return `
-          <div class="c-card ${owned ? 'is-owned' : 'is-unowned'}${deferClass}" data-c-card="${escapeHtml(s.key)}" tabindex="0" role="button" aria-pressed="${owned ? 'true' : 'false'}">
+          <div class="c-card ${owned ? 'is-owned' : 'is-unowned'}${deferClass}" data-c-card="${escapeHtml(s.key)}" tabindex="0" role="button" aria-label="${escapeHtml(charName)} ${escapeHtml(s.name)}" aria-pressed="${owned ? 'true' : 'false'}">
             <div class="c-card-media">
               ${mediaHtml}
               <div class="card-badges-top">
@@ -264,7 +266,7 @@ export function renderCardGrid() {
         <section class="hp-group-card glass-panel">
           <div class="hp-group-head">
             <div>
-              <h3 class="hp-group-title">${escapeHtml(grp.title)}</h3>
+              <h2 class="hp-group-title">${escapeHtml(grp.title)}</h2>
               <p class="hp-group-desc">${escapeHtml(grp.desc)}</p>
             </div>
           </div>
@@ -284,7 +286,7 @@ export function renderCardGrid() {
                     <div class="hp-item is-locked" data-hp-item="${escapeHtml(spec.key)}">
                       <div class="hp-item-top">
                         <span class="hp-item-label">${escapeHtml(spec.label)}</span>
-                        <span class="hp-lock-badge">🔒 固定</span>
+                        <span class="hp-lock-badge"><span aria-hidden="true">🔒</span> 固定</span>
                       </div>
                       <div class="hp-locked-val">${spec.defaultVal}${escapeHtml(unit)} <small>(不可修改)</small></div>
                     </div>
@@ -306,6 +308,7 @@ export function renderCardGrid() {
                             class="hp-choice-btn attr-${escapeHtml(opt.attrClass || 'auto')} ${curVal === opt.value ? 'is-active' : ''}"
                             data-hp-choice-key="${escapeHtml(spec.key)}"
                             data-hp-choice-val="${opt.value}"
+                            aria-pressed="${curVal === opt.value ? 'true' : 'false'}"
                           >${escapeHtml(opt.label)}</button>
                         `
                           )
@@ -321,17 +324,18 @@ export function renderCardGrid() {
                       <span class="hp-item-def">${escapeHtml(defLabel)}</span>
                     </div>
                     <div class="hp-stepper">
-                      <button type="button" class="hp-step-btn" data-hp-step="-1" data-hp-key="${escapeHtml(spec.key)}" title="减少">−</button>
+                      <button type="button" class="hp-step-btn" data-hp-step="-1" data-hp-key="${escapeHtml(spec.key)}" title="减少" aria-label="减少 ${escapeHtml(spec.label)}" ${Number(curVal) <= spec.min ? 'disabled' : ''}>−</button>
                       <input
                         type="number"
                         class="hp-input"
                         data-hp-input="${escapeHtml(spec.key)}"
+                        aria-label="${escapeHtml(spec.label)}"
                         value="${curVal}"
                         min="${spec.min}"
                         max="${spec.max}"
                         step="${spec.step}"
                       >
-                      <button type="button" class="hp-step-btn" data-hp-step="1" data-hp-key="${escapeHtml(spec.key)}" title="增加">+</button>
+                      <button type="button" class="hp-step-btn" data-hp-step="1" data-hp-key="${escapeHtml(spec.key)}" title="增加" aria-label="增加 ${escapeHtml(spec.label)}" ${Number(curVal) >= spec.max ? 'disabled' : ''}>+</button>
                     </div>
                   </div>
                 `;
@@ -362,11 +366,17 @@ export function renderCardGrid() {
       }
       if (itemEl) {
         itemEl.classList.toggle('is-modified', norm.value !== spec.defaultVal);
+        const decBtn = itemEl.querySelector('[data-hp-step="-1"]');
+        const incBtn = itemEl.querySelector('[data-hp-step="1"]');
+        if (decBtn) decBtn.disabled = norm.value <= spec.min;
+        if (incBtn) incBtn.disabled = norm.value >= spec.max;
       }
       const choiceGroupEl = grid.querySelector(`[data-hp-choice-group="${key}"]`);
       if (choiceGroupEl) {
         choiceGroupEl.querySelectorAll('[data-hp-choice-val]').forEach((btn) => {
-          btn.classList.toggle('is-active', Number(btn.getAttribute('data-hp-choice-val')) === norm.value);
+          const isMatch = Number(btn.getAttribute('data-hp-choice-val')) === norm.value;
+          btn.classList.toggle('is-active', isMatch);
+          btn.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
         });
       }
       updateHifParamsPanelUi();

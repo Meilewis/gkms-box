@@ -1,11 +1,11 @@
-import { setSupportBreakLevel, toggleCidolOwned } from './card-grid.js?v=20261203-v10';
-import { HifParams, copyClipboard, el, hasOwn, showToast, state } from './core.js?v=20261203-v10';
-import { handleExportImage } from './export-image.js?v=20261203-v10';
-import { closeModal, openModal, wireNativeModals } from './modals.js?v=20261203-v10';
-import { renderAll } from './panels.js?v=20261203-v10';
-import { handleConfirmShotImport, processShotFiles, resetScreenshotModalState } from './screenshot.js?v=20261203-v10';
-import { handleImport, publishShortCode } from './share-import.js?v=20261203-v10';
-import { getAllMaxSupportExportString, getCidolExportString, getSupportExportString, saveCidolState, saveHifParamsState, saveSupportState } from './storage.js?v=20261203-v10';
+import { setSupportBreakLevel, toggleCidolOwned } from './card-grid.js?v=20261206-v12';
+import { HifParams, copyClipboard, el, hasOwn, showToast, state } from './core.js?v=20261206-v12';
+import { handleExportImage } from './export-image.js?v=20261206-v12';
+import { closeModal, openModal, wireNativeModals } from './modals.js?v=20261206-v12';
+import { renderAll } from './panels.js?v=20261206-v12';
+import { handleConfirmShotImport, processShotFiles, resetScreenshotModalState } from './screenshot.js?v=20261206-v12';
+import { handleImport, publishShortCode } from './share-import.js?v=20261206-v12';
+import { getAllMaxSupportExportString, getCidolExportString, getSupportExportString, saveCidolState, saveHifParamsState, saveSupportState } from './storage.js?v=20261206-v12';
 
 export function bindGlobalEvents() {
   document.querySelectorAll('.tab-btn').forEach((btn) => {
@@ -24,12 +24,6 @@ export function bindGlobalEvents() {
       showToast(ok ? okMsg : '复制失败，请检查浏览器剪贴板权限', ok ? 2600 : 3400);
     };
     node.addEventListener('click', trigger);
-    node.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        trigger();
-      }
-    });
   };
   bindCopyChip('chipCopySupport', getSupportExportString, '请先至少勾选 1 张支援卡', '已复制支援卡 Base64 代码');
   bindCopyChip('chipCopyCidol', getCidolExportString, '请先至少勾选 1 张角色卡', '已复制角色皮肤 Base64 代码');
@@ -188,8 +182,21 @@ export function bindGlobalEvents() {
     const target = e.target;
     if (!(target instanceof Element) || target.closest('[data-copy-hif]')) return;
     const cidolCard = target.closest('[data-c-card]');
-    if (cidolCard) {
+    if (!cidolCard) return;
+    if (e.key === ' ') {
       e.preventDefault();
+      return;
+    }
+    e.preventDefault();
+    toggleCidolOwned(cidolCard.getAttribute('data-c-card'));
+  });
+
+  cardGridEl.addEventListener('keyup', (e) => {
+    if (e.key !== ' ') return;
+    const target = e.target;
+    if (!(target instanceof Element) || target.closest('[data-copy-hif]')) return;
+    const cidolCard = target.closest('[data-c-card]');
+    if (cidolCard) {
       toggleCidolOwned(cidolCard.getAttribute('data-c-card'));
     }
   });
