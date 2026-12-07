@@ -1,6 +1,6 @@
 // 竞技场模拟器简体中文术语、图标与通用工具函数
 
-export const ASSET_VER = '20261206-v13';
+export const ASSET_VER = '20261207-v14';
 export const MAX_BEANS = 3;
 export const numFmt = new Intl.NumberFormat('zh-CN');
 export const pctFmt = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
@@ -176,6 +176,8 @@ export const DECISION_TITLE_ZH = {
   MOVE_TO_TOP_OF_DECK_SELECTION: '选择要移到牌库顶端的技能卡',
   USE_CARD_FREE_SELECTION: '选择要免费使用的技能卡',
   GROW_SELECTION: '选择要强化的技能卡',
+  RANDOM_SELECTION: '选择随机效果命中的技能卡',
+  NEW_CARD_SELECTION: '选择随机效果加入的技能卡',
 };
 
 export function el(tag, text, className) {

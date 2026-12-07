@@ -14,7 +14,7 @@ import {
   formatStageTitle,
   iconImg,
   pctFmt,
-} from './arena-i18n.js?v=20261206-v13';
+} from './arena-i18n.js?v=20261207-v14';
 
 const TRUE_END_SCENARIOS = [
   ['hajime', '初'],
@@ -272,7 +272,7 @@ export function createModals(Core, previewStages) {
     }
 
     const listWrap = el('div', '', 'stage-list');
-    // 在竞技场标签顶部放入第 57 赛季预览
+    // 在竞技场标签顶部放入下一赛季预览（如有）
     if (stageTab === 'contest' && previewStages.length) {
       for (const pv of previewStages) {
         if (byType.contest.some((s) => s.season === pv.season && s.stage === pv.stage)) continue;
@@ -469,13 +469,15 @@ export function createModals(Core, previewStages) {
           return;
         }
       }
+      const contestList = Stages.getAll().filter((s) => s.type === 'contest');
+      const latestSeason = Math.max(57, ...contestList.map((s) => Number(s.season) || 0));
       closeStageDropdown();
       stagePickCb?.({
         stageId: 'custom',
         customStage: {
           type: typeSel.value,
           plan: planSel.value,
-          season: 56,
+          season: latestSeason,
           turnCounts,
           firstTurns,
           criteria,

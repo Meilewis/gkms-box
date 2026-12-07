@@ -1,7 +1,7 @@
-import { ScreenshotImporter, el, escapeHtml, fetchJsonSafe, showToast, state } from './core.js?v=20261206-v13';
-import { closeModal } from './modals.js?v=20261206-v13';
-import { renderAll } from './panels.js?v=20261206-v13';
-import { saveSupportState } from './storage.js?v=20261206-v13';
+import { ScreenshotImporter, el, escapeHtml, fetchJsonSafe, showToast, state } from './core.js?v=20261207-v14';
+import { closeModal } from './modals.js?v=20261207-v14';
+import { renderAll } from './panels.js?v=20261207-v14';
+import { saveSupportState } from './storage.js?v=20261207-v14';
 
 export function resetScreenshotModalState() {
   state.shotRunId += 1;

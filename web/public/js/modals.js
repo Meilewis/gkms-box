@@ -1,4 +1,4 @@
-import { el, isReducedMotion, state } from './core.js?v=20261206-v13';
+import { el, isReducedMotion, state } from './core.js?v=20261207-v14';
 
 let _supportsDisplayTransition;
 function canTransitionDisplay() {

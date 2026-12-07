@@ -1,7 +1,7 @@
-import { getFilteredCidolSkins, getFilteredSupportCards } from './card-grid.js?v=20261206-v13';
-import { CanvasExport, Codec, el, hasOwn, state } from './core.js?v=20261206-v13';
-import { openModal } from './modals.js?v=20261206-v13';
-import { renderHeaderActions } from './panels.js?v=20261206-v13';
+import { getFilteredCidolSkins, getFilteredSupportCards } from './card-grid.js?v=20261207-v14';
+import { CanvasExport, Codec, el, hasOwn, state } from './core.js?v=20261207-v14';
+import { openModal } from './modals.js?v=20261207-v14';
+import { renderHeaderActions } from './panels.js?v=20261207-v14';
 
 export async function handleExportImage(mode) {
   if (state.exportBusy) return;
