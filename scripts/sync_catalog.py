@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -128,15 +129,37 @@ def load_yaml_file(filename: str, local_dir: Path | None) -> str:
 
     url = f"{RAW_BASE}/{filename}"
     curl_bin = "curl.exe" if os.name == "nt" else "curl"
-    proc = subprocess.run(
-        [curl_bin, "-fsSL", "--retry", "3", "--connect-timeout", "15", "--max-time", "60", url],
-        capture_output=True,
-        timeout=90,
-    )
-    if proc.returncode != 0:
-        err = proc.stderr.decode("utf-8", errors="replace").strip()
-        raise RuntimeError(f"拉取 {url} 失败 (code={proc.returncode}): {err}")
-    return proc.stdout.decode("utf-8")
+    fd, tmp_name = tempfile.mkstemp(prefix="gkms_sync_yaml_", suffix=".yaml")
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        # 写入临时文件而非 stdout，避免 curl --retry 在传输中途断连重试时将半截内容与重试结果拼接
+        proc = subprocess.run(
+            [
+                curl_bin,
+                "-fsSL",
+                "--retry",
+                "3",
+                "--connect-timeout",
+                "15",
+                "--max-time",
+                "60",
+                "-o",
+                str(tmp_path),
+                url,
+            ],
+            capture_output=True,
+            timeout=90,
+        )
+        if proc.returncode != 0:
+            err = proc.stderr.decode("utf-8", errors="replace").strip()
+            raise RuntimeError(f"拉取 {url} 失败 (code={proc.returncode}): {err}")
+        return tmp_path.read_text(encoding="utf-8")
+    finally:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def to_int(val: Any, default: int = 0) -> int:
@@ -167,6 +190,7 @@ def build_characters(raw_chars: List[Dict[str, str]]) -> Dict[str, str]:
 def build_support_cards(raw_support: List[Dict[str, str]]) -> List[Dict[str, Any]]:
     """构建 SSR + SR 支援卡目录。"""
     cards: List[Dict[str, Any]] = []
+    seen_keys = set()
     for row in raw_support:
         rarity = SUPPORT_RARITY_MAP.get(row.get("rarity", ""))
         if not rarity:
@@ -176,12 +200,16 @@ def build_support_cards(raw_support: List[Dict[str, str]]) -> List[Dict[str, Any
         if not m:
             continue
         number = m.group(1).zfill(4)
+        key = f"{rarity}-{number}"
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
         attr = ATTR_MAP.get(row.get("type", ""), "vo")
         plan = PLAN_MAP.get(row.get("planType", ""), "Common")
         cards.append(
             {
                 "id": card_id,
-                "key": f"{rarity}-{number}",
+                "key": key,
                 "rarity": rarity,
                 "number": number,
                 "attr": attr,

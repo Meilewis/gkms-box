@@ -2726,6 +2726,35 @@
     }
   },
   {
+    "key": "hmsz-3-022",
+    "id": "i_card-skin-hmsz-3-022",
+    "idolCardId": "i_card-hmsz-3-022",
+    "character": "hmsz",
+    "rarity": "3",
+    "number": "022",
+    "name": "海奏ララバイ",
+    "baseName": "海奏ララバイ",
+    "isSkinVariant": false,
+    "isLimited": false,
+    "plan": "Logic",
+    "variants": [
+      "0",
+      "1"
+    ],
+    "images": {
+      "0": "assets/cidol/cidol-hmsz-3-022_0.webp",
+      "1": "assets/cidol/cidol-hmsz-3-022_1.webp"
+    },
+    "stats": {
+      "vo": 65,
+      "da": 70,
+      "vi": 80,
+      "voRate": 22.0,
+      "daRate": 10.0,
+      "viRate": 16.0
+    }
+  },
+  {
     "key": "hmsz-2-000",
     "id": "i_card-skin-hmsz-2-000",
     "idolCardId": "i_card-hmsz-2-000",
@@ -3353,6 +3382,35 @@
     "images": {
       "0": "assets/cidol/cidol-hrnm-3-018_0.webp",
       "1": "assets/cidol/cidol-hrnm-3-018_1.webp"
+    },
+    "stats": {
+      "vo": 60,
+      "da": 70,
+      "vi": 55,
+      "voRate": 11.0,
+      "daRate": 19.0,
+      "viRate": 21.0
+    }
+  },
+  {
+    "key": "hrnm-3-019",
+    "id": "i_card-skin-hrnm-3-019",
+    "idolCardId": "i_card-hrnm-3-019",
+    "character": "hrnm",
+    "rarity": "3",
+    "number": "019",
+    "name": "標",
+    "baseName": "標",
+    "isSkinVariant": false,
+    "isLimited": false,
+    "plan": "Sense",
+    "variants": [
+      "0",
+      "1"
+    ],
+    "images": {
+      "0": "assets/cidol/cidol-hrnm-3-019_0.webp",
+      "1": "assets/cidol/cidol-hrnm-3-019_1.webp"
     },
     "stats": {
       "vo": 60,
@@ -9008,6 +9066,35 @@
     "images": {
       "0": "assets/cidol/cidol-ttmr-3-018_0.webp",
       "1": "assets/cidol/cidol-ttmr-3-018_1.webp"
+    },
+    "stats": {
+      "vo": 75,
+      "da": 65,
+      "vi": 55,
+      "voRate": 24.0,
+      "daRate": 16.0,
+      "viRate": 6.0
+    }
+  },
+  {
+    "key": "ttmr-3-019",
+    "id": "i_card-skin-ttmr-3-019",
+    "idolCardId": "i_card-ttmr-3-019",
+    "character": "ttmr",
+    "rarity": "3",
+    "number": "019",
+    "name": "標",
+    "baseName": "標",
+    "isSkinVariant": false,
+    "isLimited": false,
+    "plan": "Sense",
+    "variants": [
+      "0",
+      "1"
+    ],
+    "images": {
+      "0": "assets/cidol/cidol-ttmr-3-019_0.webp",
+      "1": "assets/cidol/cidol-ttmr-3-019_1.webp"
     },
     "stats": {
       "vo": 75,

@@ -12,6 +12,18 @@
     "image": "assets/cards/s_card-3-0122.webp"
   },
   {
+    "id": "s_card-3-0118",
+    "key": "3-0118",
+    "rarity": "3",
+    "number": "0118",
+    "attr": "vi",
+    "plan": "Logic",
+    "name": "いらっしゃい、りんちゃん",
+    "isLimited": false,
+    "order": 1988900118,
+    "image": "assets/cards/s_card-3-0118.webp"
+  },
+  {
     "id": "s_card-3-0117",
     "key": "3-0117",
     "rarity": "3",
@@ -1426,6 +1438,18 @@
     "isLimited": false,
     "order": 1999900000,
     "image": "assets/cards/s_card-3-0000.webp"
+  },
+  {
+    "id": "s_card-2-0086",
+    "key": "2-0086",
+    "rarity": "2",
+    "number": "0086",
+    "attr": "vo",
+    "plan": "Logic",
+    "name": "楽しく悩もう",
+    "isLimited": false,
+    "order": 2988900086,
+    "image": "assets/cards/s_card-2-0086.webp"
   },
   {
     "id": "s_card-2-0085",
