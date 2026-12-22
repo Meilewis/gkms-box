@@ -78,13 +78,13 @@ const CHAR_ALIASES = {
   ttmr: ['ttmr', '月村手毬', '月村', '手毬', '手球'],
 };
 
-test('HIF 引擎编译与 3000/3000 线性百分比校验通过', () => {
+test('HIF 引擎编译与 3030/3030 线性百分比校验通过', () => {
   const hifCardsJson = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'data', 'hif_cards.json'), 'utf8'));
   const engine = HifPlanner.loadHifEngine(PLUGIN_DIR);
   assert.equal(engine.cardCount, hifCardsJson.cards.length);
-  assert.equal(engine.cardCount, 200);
+  assert.equal(engine.cardCount, 202);
   assert.equal(engine.totalChecks, engine.cardCount * 15);
-  assert.equal(engine.verifiedCount, 3000);
+  assert.equal(engine.verifiedCount, 3030);
 });
 
 test('HIF 求解引擎三组黄金基准与 Python v2 100% 一致且耗时 < 2.5s', () => {
@@ -476,10 +476,10 @@ test('HIF 参数编解码器前后端字节一致、边界拒绝与自定义求�
   assert.equal(allMaxDec.fullParams.B40, 60);
 });
 
-test('新增 7 张 S 卡及 3-0117 t强化词条变量求值无 NaN/undefined', () => {
+test('新增 9 张 S 卡及 3-0117 t强化词条变量求值无 NaN/undefined', () => {
   const engine = HifPlanner.loadHifEngine(PLUGIN_DIR);
   const hifCardsJson = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'data', 'hif_cards.json'), 'utf8'));
-  const newKeys = ['3-0122', '3-0117', '3-0116', '3-0115', '3-0114', '2-0085', '2-0084'];
+  const newKeys = ['3-0122', '3-0118', '3-0117', '3-0116', '3-0115', '3-0114', '2-0086', '2-0085', '2-0084'];
   const baseR = {
     B11: 1200, B12: 900, B13: 300,
     B14: 6, B15: 6, B17: 2, B18: 2, B20: 0, B21: 0,

@@ -14,7 +14,7 @@ import {
   formatStageTitle,
   iconImg,
   pctFmt,
-} from './arena-i18n.js?v=20261207-v14';
+} from './arena-i18n.js?v=20261222-v15';
 
 const TRUE_END_SCENARIOS = [
   ['hajime', '初'],

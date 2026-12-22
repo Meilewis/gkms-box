@@ -14,7 +14,7 @@ const PLUGIN_DIR = path.join(ROOT, 'koishi-plugin');
 const HifPlanner = require(path.join(PLUGIN_DIR, 'hif-planner.js'));
 const Importer = require(path.join(PLUGIN_DIR, 'hif-xlsx-importer.js'));
 
-const REAL_XLSX_PATH = process.env.GKMS_TEST_XLSX || 'D:\\BaiduNetdiskDownload\\chromedownload\\支援卡-11.27新卡实装.xlsx';
+const REAL_XLSX_PATH = process.env.GKMS_TEST_XLSX || 'D:\\BaiduNetdiskDownload\\chromedownload\\支援卡-12.17新卡实装.xlsx';
 
 function buildMinimalZip(files) {
   const localChunks = [];
@@ -70,15 +70,15 @@ function buildMinimalZip(files) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. 真实 11.27 Excel 提取并与 koishi-plugin/data/hif_cards.json 逐张全量比对
+// 1. 真实 12.17 Excel 提取并与 koishi-plugin/data/hif_cards.json 逐张全量比对
 // ---------------------------------------------------------------------------
-test('真实 11.27 Excel 200 张卡提取与 hif_cards.json 全量一致且求值零误差', { skip: fs.existsSync(REAL_XLSX_PATH) ? false : '缺少 11.27 原始 Excel 样本，可设置 GKMS_TEST_XLSX' }, () => {
+test('真实 12.17 Excel 202 张卡提取与 hif_cards.json 全量一致且求值零误差', { skip: fs.existsSync(REAL_XLSX_PATH) ? false : '缺少 12.17 原始 Excel 样本，可设置 GKMS_TEST_XLSX' }, () => {
   const supportList = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'data', 'support.json'), 'utf8'));
   const expectedData = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'data', 'hif_cards.json'), 'utf8'));
 
   const extracted = Importer.extractHifCardsFromXlsx(REAL_XLSX_PATH, supportList);
-  assert.equal(extracted.cardCount, 200);
-  assert.equal(extracted.supportMatchCount, 200);
+  assert.equal(extracted.cardCount, 202);
+  assert.equal(extracted.supportMatchCount, 202);
   assert.deepEqual(extracted.unmatchedNames, []);
   assert.equal(extracted.selfCheckPassed, expectedData.selfCheckPassed);
   assert.equal(extracted.selfCheckTotal, expectedData.selfCheckTotal);

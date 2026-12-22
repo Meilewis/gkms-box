@@ -1,6 +1,6 @@
 // 竞技场模拟器简体中文术语、图标与通用工具函数
 
-export const ASSET_VER = '20261207-v14';
+export const ASSET_VER = '20261222-v15';
 export const MAX_BEANS = 3;
 export const numFmt = new Intl.NumberFormat('zh-CN');
 export const pctFmt = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
@@ -105,6 +105,7 @@ export const STAGE_FIELD_ZH = {
   cumulativeFullPowerCharge: '累计全力值',
   strengthTimes: '强气次数',
   preservationTimes: '温存次数',
+  leisureTimes: '悠闲次数',
   fullPowerTimes: '全力次数',
   stanceChangedTimes: '指针变更',
   stance: '指针',
@@ -126,6 +127,12 @@ export const STAGE_FIELD_ZH = {
   nullifyCostActiveCards: 'A卡免体耗',
   noActiveTurns: '禁A卡',
   noMentalTurns: '禁M卡',
+  noGoodConditionTurnsTurns: '禁好调卡',
+  noConcentrationTurns: '禁集中卡',
+  noGoodImpressionTurnsTurns: '禁好印象卡',
+  noMotivationTurns: '禁干劲卡',
+  noStrengthTurns: '禁强气卡',
+  noFullPowerChargeTurns: '禁全力值卡',
   noCardUseTurns: '禁出牌',
   uneaseTurns: '不安',
   timidity: '弱气',

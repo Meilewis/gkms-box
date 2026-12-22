@@ -48,6 +48,15 @@ async function loadEsbuild() {
 }
 
 function getUpstreamRevision(dir) {
+  for (const commitFile of [
+    path.join(dir, 'upstream-commit.txt'),
+    path.join(dir, '..', 'upstream-commit.txt'),
+  ]) {
+    if (fs.existsSync(commitFile)) {
+      const sha = fs.readFileSync(commitFile, 'utf8').trim();
+      if (/^[a-f0-9]{7,40}$/i.test(sha)) return sha.slice(0, 7).toLowerCase();
+    }
+  }
   try {
     const gitBin = process.platform === 'win32' && fs.existsSync('C:\\Program Files\\Git\\cmd\\git.exe')
       ? 'C:\\Program Files\\Git\\cmd\\git.exe'

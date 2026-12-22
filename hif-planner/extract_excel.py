@@ -14,7 +14,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-DEFAULT_XLSX = r"D:\BaiduNetdiskDownload\chromedownload\支援卡-11.27新卡实装.xlsx"
+DEFAULT_XLSX = r"D:\BaiduNetdiskDownload\chromedownload\支援卡-12.17新卡实装.xlsx"
 BASE_DIR = Path(__file__).resolve().parent
 SUPPORT_JSON = BASE_DIR.parent / "web" / "public" / "data" / "support.json"
 OUT_JSON = BASE_DIR / "cards_data.json"

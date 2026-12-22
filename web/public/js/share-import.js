@@ -1,7 +1,7 @@
-import { Codec, copyClipboard, el, showToast, state } from './core.js?v=20261207-v14';
-import { closeModal } from './modals.js?v=20261207-v14';
-import { renderAll, renderHeaderActions } from './panels.js?v=20261207-v14';
-import { getCidolExportString, getSupportExportString, saveCidolState, saveSupportState } from './storage.js?v=20261207-v14';
+import { Codec, copyClipboard, el, showToast, state } from './core.js?v=20261222-v15';
+import { closeModal } from './modals.js?v=20261222-v15';
+import { renderAll, renderHeaderActions } from './panels.js?v=20261222-v15';
+import { getCidolExportString, getSupportExportString, saveCidolState, saveSupportState } from './storage.js?v=20261222-v15';
 
 export async function publishShortCode() {
   const box = getSupportExportString();

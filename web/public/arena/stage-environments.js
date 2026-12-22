@@ -1,4 +1,4 @@
-// 中文摘要对应 Gakumas Tools b0e1157 的 stages.csv。
+// 中文摘要对应 Gakumas Tools d7c32fb 的 stages.csv。
 const focusBonus = '剩余 5 回合以内，每回合第 2、4、6…次用卡时，集中 +4、集中强化 +15%。整场最多触发 5 次。';
 const impressionBonus = '每第 4 次由直接效果增加好印象时，额外获得好印象 +7，且好印象效果次数 +1（持续 1 回合）。整场最多触发 4 次。';
 const senseDelayBonus = '使用精神技能卡后，若好调至少剩余 8 回合，集中 +6，并在触发后第 4、5 回合各追加 10 点基础得分。整场最多触发 3 次。';
@@ -31,5 +31,46 @@ export const stageEnvironments = {
   220: { turns: [6, 2, 4], first: 'Vo', effects: anomalyStrengthBonus },
 };
 
-// 暂无下一期竞技场预览；若上游尚未分配舞台 ID，可在此使用独立 ID 命名空间临时添加。
-export const previewStages = [];
+// PvpRateConfig.yaml / ProduceItem.yaml, gakumasu-diff 0ba551c6.
+// 在模拟器上游分配正式舞台 ID 与各属性回合分配前，使用独立 ID 命名空间提供第 58 赛季预览。
+export const previewStages = [
+  {
+    id: 's58-preview-1',
+    type: 'contest',
+    preview: true,
+    season: 58,
+    stage: 1,
+    plan: 'sense',
+    criteria: '0.35,0.45,0.20',
+    totalTurns: 12,
+    item: '初星オブジェ（銀）',
+    effects: ['使用偶像固有技能卡时，集中强化 +50%（持续 3 回合）。整场最多触发 4 次。'],
+  },
+  {
+    id: 's58-preview-2',
+    type: 'contest',
+    preview: true,
+    season: 58,
+    stage: 2,
+    plan: 'logic',
+    criteria: '0.20,0.45,0.35',
+    totalTurns: 8,
+    item: '初星ライト（紫）',
+    effects: ['使用偶像固有技能卡时，若干劲至少为 12，获得干劲 +7。整场最多触发 4 次。'],
+  },
+  {
+    id: 's58-preview-3',
+    type: 'contest',
+    preview: true,
+    season: 58,
+    stage: 3,
+    plan: 'anomaly',
+    criteria: '0.20,0.45,0.35',
+    totalTurns: 12,
+    item: '初星フラッグ（紫）',
+    effects: [
+      '进入全力状态时，若累计进入全力达到 2 次，获得得分上升量增加 80%（持续 2 回合）、元气增加无效 1 回合。',
+      '同时使牌组中带「全力」效果的技能卡基础得分 +20。整场最多触发 4 次。',
+    ],
+  },
+];
