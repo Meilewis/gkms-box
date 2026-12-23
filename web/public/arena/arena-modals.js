@@ -14,7 +14,7 @@ import {
   formatStageTitle,
   iconImg,
   pctFmt,
-} from './arena-i18n.js?v=20261222-v15';
+} from './arena-i18n.js?v=20261223-v16';
 
 const TRUE_END_SCENARIOS = [
   ['hajime', '初'],
@@ -470,7 +470,7 @@ export function createModals(Core, previewStages) {
         }
       }
       const contestList = Stages.getAll().filter((s) => s.type === 'contest');
-      const latestSeason = Math.max(57, ...contestList.map((s) => Number(s.season) || 0));
+      const latestSeason = Math.max(58, ...contestList.map((s) => Number(s.season) || 0));
       closeStageDropdown();
       stagePickCb?.({
         stageId: 'custom',

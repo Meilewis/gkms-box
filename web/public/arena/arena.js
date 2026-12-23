@@ -1,5 +1,5 @@
-import * as Core from './core.bundle.js?v=20261222-v15';
-import { previewStages, stageEnvironments } from './stage-environments.js?v=20261222-v15';
+import * as Core from './core.bundle.js?v=20261223-v16';
+import { previewStages, stageEnvironments } from './stage-environments.js?v=20261223-v16';
 import {
   ASSET_VER,
   INDICATION_ZH,
@@ -15,9 +15,9 @@ import {
   iconImg,
   normalizeCustObject,
   pctFmt,
-} from './arena-i18n.js?v=20261222-v15';
-import { createModals } from './arena-modals.js?v=20261222-v15';
-import { createResultsView } from './arena-results.js?v=20261222-v15';
+} from './arena-i18n.js?v=20261223-v16';
+import { createModals } from './arena-modals.js?v=20261223-v16';
+import { createResultsView } from './arena-results.js?v=20261223-v16';
 
 const $ = (id) => document.getElementById(id);
 const {
@@ -74,7 +74,7 @@ const LINK_PHASES = ['OP', 'MID', 'ED'];
 const TURN_CYCLE = ['vocal', 'dance', 'visual'];
 
 const contestStages = Stages.getAll().filter((s) => s.type === 'contest');
-const defaultStageId = contestStages[contestStages.length - 1]?.id || 220;
+const defaultStageId = contestStages[contestStages.length - 1]?.id || 223;
 
 // 全局编成状态
 let previewStage = null;

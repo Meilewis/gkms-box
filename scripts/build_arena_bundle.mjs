@@ -148,6 +148,67 @@ export const REVISION = ${JSON.stringify(revision)};
       build.onLoad({ filter: /\.csv$/ }, (args) => {
         const raw = fs.readFileSync(args.path, 'utf8');
         const records = parseCsvRecords(raw);
+        if (path.basename(args.path) === 'stages.csv') {
+          // 若上游尚未合入已开赛的第 58 赛季正式舞台，自动补齐（上游合入同 season+stage 后自动跳过）
+          const hasStage = (season, stage) =>
+            records.some((r) => r.type === 'contest' && Number(r.season) === season && Number(r.stage) === stage);
+          const maxId = Math.max(220, ...records.map((r) => Number(r.id) || 0));
+          const localVerifiedS58 = [
+            {
+              offset: 1,
+              name: 'シーズン58 ステージ1',
+              season: 58,
+              stage: 1,
+              plan: 'sense',
+              criteria: '0.35,0.45,0.2',
+              turnCounts: '4,6,2',
+              firstTurns: '0,1,0',
+              effects: 'at:cardUsed { if:cardSourceType==pIdol { setConcentrationBuff(0.5,3) }; limit:4 }',
+            },
+            {
+              offset: 2,
+              name: 'シーズン58 ステージ2',
+              season: 58,
+              stage: 2,
+              plan: 'logic',
+              criteria: '0.2,0.45,0.35',
+              turnCounts: '2,4,2',
+              firstTurns: '0,1,0',
+              effects: 'at:cardUsed { if:cardSourceType==pIdol & motivation>=12 { motivation+=7 }; limit:4 }',
+            },
+            {
+              offset: 3,
+              name: 'シーズン58 ステージ3',
+              season: 58,
+              stage: 3,
+              plan: 'anomaly',
+              criteria: '0.2,0.45,0.35',
+              turnCounts: '2,6,4',
+              firstTurns: '0,1,0',
+              effects:
+                'at:stanceChanged { if:isFullPower & fullPowerTimes>=2 { setScoreBuff(0.8,2); nullifyGenkiTurns+=1; target:effect(fullPowerCharge) { g.score+=20 }; limit:4 } }',
+            },
+          ];
+          for (const st of localVerifiedS58) {
+            if (!hasStage(st.season, st.stage)) {
+              records.push({
+                id: maxId + st.offset,
+                name: st.name,
+                type: 'contest',
+                preview: false,
+                season: st.season,
+                stage: st.stage,
+                round: null,
+                plan: st.plan,
+                criteria: st.criteria,
+                turnCounts: st.turnCounts,
+                firstTurns: st.firstTurns,
+                effects: st.effects,
+                linkTurnCounts: null,
+              });
+            }
+          }
+        }
         return { contents: 'export default ' + JSON.stringify(records) + ';', loader: 'js' };
       });
     },
