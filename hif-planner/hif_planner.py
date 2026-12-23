@@ -4,7 +4,7 @@
 HIF 支援卡配卡与路线规划本地原型工具（纯标准库，精准版 v2）。
 
 核心机制：
-1. 内置 13 位角色实测初始三维与成长率（暂不考虑开花/特训变动），同一角色 P 卡共享；
+1. 内置 14 位角色实测初始三维与成长率（SSR 裸卡 + 全剧本 True End + ✦6 满特训，暂不计才能开花变动），同一角色 P 卡共享；
 2. 自由日路线约束：严格遵守每日可选图标，且除一选前(5日)允许外出外，二选后尽量避免外出、优先支给；
 3. 8 次 SP 训练具体日期(2/4/9/11/15/18/本战2/本战5)自由分配与排序寻优；
 4. 选拔 1/2/3 固定全属(20/80/100) + 可分配(80/200/220) 自由控分到任意属性吃百分比；
@@ -43,14 +43,15 @@ CHAR_BASE_STATS = {
     "hski": {"vo": 120, "da": 125, "vi": 135, "voRate": 16.5, "daRate": 16.5, "viRate": 20.5},
     "ttmr": {"vo": 120, "da": 100, "vi": 80,  "voRate": 27.0, "daRate": 22.5, "viRate": 11.5},
     "fktn": {"vo": 95,  "da": 105, "vi": 135, "voRate": 11.0, "daRate": 24.5, "viRate": 22.5},
-    "atbm": {"vo": 115, "da": 140, "vi": 110, "voRate": 17.0, "daRate": 20.0, "viRate": 13.0},
+    "atbm": {"vo": 125, "da": 150, "vi": 120, "voRate": 18.0, "daRate": 23.0, "viRate": 16.0},
     "amao": {"vo": 125, "da": 90,  "vi": 115, "voRate": 23.0, "daRate": 11.0, "viRate": 24.0},
-    "kllj": {"vo": 60,  "da": 80,  "vi": 95,  "voRate": 18.0, "daRate": 20.0, "viRate": 18.0},
+    "kllj": {"vo": 95,  "da": 100, "vi": 120, "voRate": 18.0, "daRate": 23.0, "viRate": 21.0},
     "kcna": {"vo": 95,  "da": 125, "vi": 135, "voRate": 13.0, "daRate": 24.0, "viRate": 21.5},
     "ssmk": {"vo": 105, "da": 115, "vi": 95,  "voRate": 12.0, "daRate": 25.0, "viRate": 24.0},
     "shro": {"vo": 130, "da": 125, "vi": 95,  "voRate": 25.0, "daRate": 19.5, "viRate": 13.0},
     "jsna": {"vo": 175, "da": 125, "vi": 140, "voRate": 16.0, "daRate": 13.0, "viRate": 22.5},
     "hrnm": {"vo": 85,  "da": 120, "vi": 125, "voRate": 13.0, "daRate": 21.5, "viRate": 25.5},
+    "hkne": {"vo": 95,  "da": 95,  "vi": 105, "voRate": 19.0, "daRate": 12.0, "viRate": 20.0},
 }
 
 CHAR_ALIASES = {

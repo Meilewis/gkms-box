@@ -931,3 +931,39 @@ test('HIF 参数解码兼容历史旧默认参数码且错误文案不回显用�
   assert.equal(decEvil.ok, false);
   assert.ok(!decEvil.error.includes('<at'), 'HIF 参数报错不得回显原始恶意键名');
 });
+
+test('CHAR_BASE_STATS 覆盖全部 14 位偶像且 kllj / atbm / hkne 含完整 True End 与 ✦6 特训属性', () => {
+  const charCodes = Object.keys(characters).sort();
+  assert.deepEqual(Object.keys(HifPlanner.CHAR_BASE_STATS).sort(), charCodes);
+  assert.equal(charCodes.length, 14);
+
+  assert.deepEqual(HifPlanner.getIdolRealStats(cidolByKey['kllj-3-018']), {
+    vo: 95,
+    da: 100,
+    vi: 120,
+    voRate: 18.0,
+    daRate: 23.0,
+    viRate: 21.0,
+  });
+  assert.deepEqual(HifPlanner.idolAttrOrder(HifPlanner.getIdolRealStats(cidolByKey['kllj-3-018'])), [2, 3, 1]);
+
+  assert.deepEqual(HifPlanner.getIdolRealStats(cidolByKey['atbm-3-015']), {
+    vo: 125,
+    da: 150,
+    vi: 120,
+    voRate: 18.0,
+    daRate: 23.0,
+    viRate: 16.0,
+  });
+  assert.deepEqual(HifPlanner.idolAttrOrder(HifPlanner.getIdolRealStats(cidolByKey['atbm-3-015'])), [2, 1, 3]);
+
+  assert.deepEqual(HifPlanner.getIdolRealStats(cidolByKey['hkne-3-000']), {
+    vo: 95,
+    da: 95,
+    vi: 105,
+    voRate: 19.0,
+    daRate: 12.0,
+    viRate: 20.0,
+  });
+  assert.deepEqual(HifPlanner.idolAttrOrder(HifPlanner.getIdolRealStats(cidolByKey['hkne-3-000'])), [3, 1, 2]);
+});
