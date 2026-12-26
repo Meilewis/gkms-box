@@ -1,5 +1,17 @@
 [
   {
+    "id": "s_card-3-0137",
+    "key": "3-0137",
+    "rarity": "3",
+    "number": "0137",
+    "attr": "vo",
+    "plan": "Logic",
+    "name": "我々に不可能はないッ！",
+    "isLimited": false,
+    "order": 1988800137,
+    "image": "assets/cards/s_card-3-0137.webp"
+  },
+  {
     "id": "s_card-3-0122",
     "key": "3-0122",
     "rarity": "3",
@@ -10,6 +22,18 @@
     "isLimited": false,
     "order": 1989400122,
     "image": "assets/cards/s_card-3-0122.webp"
+  },
+  {
+    "id": "s_card-3-0119",
+    "key": "3-0119",
+    "rarity": "3",
+    "number": "0119",
+    "attr": "da",
+    "plan": "Logic",
+    "name": "いたずらチャンス♪",
+    "isLimited": false,
+    "order": 1988800119,
+    "image": "assets/cards/s_card-3-0119.webp"
   },
   {
     "id": "s_card-3-0118",

@@ -1856,6 +1856,35 @@
     }
   },
   {
+    "key": "fktn-3-018",
+    "id": "i_card-skin-fktn-3-018",
+    "idolCardId": "i_card-fktn-3-018",
+    "character": "fktn",
+    "rarity": "3",
+    "number": "018",
+    "name": "ガラクタロード",
+    "baseName": "ガラクタロード",
+    "isSkinVariant": false,
+    "isLimited": false,
+    "plan": "Logic",
+    "variants": [
+      "0",
+      "1"
+    ],
+    "images": {
+      "0": "assets/cidol/cidol-fktn-3-018_0.webp",
+      "1": "assets/cidol/cidol-fktn-3-018_1.webp"
+    },
+    "stats": {
+      "vo": 65,
+      "da": 55,
+      "vi": 75,
+      "voRate": 6.0,
+      "daRate": 18.0,
+      "viRate": 22.0
+    }
+  },
+  {
     "key": "fktn-3-019",
     "id": "i_card-skin-fktn-3-019",
     "idolCardId": "i_card-fktn-3-019",
@@ -4803,6 +4832,35 @@
     "images": {
       "0": "assets/cidol/cidol-hume-3-018_0.webp",
       "1": "assets/cidol/cidol-hume-3-018_1.webp"
+    },
+    "stats": {
+      "vo": 50,
+      "da": 60,
+      "vi": 60,
+      "voRate": 17.0,
+      "daRate": 20.0,
+      "viRate": 12.0
+    }
+  },
+  {
+    "key": "hume-3-020",
+    "id": "i_card-skin-hume-3-020",
+    "idolCardId": "i_card-hume-3-020",
+    "character": "hume",
+    "rarity": "3",
+    "number": "020",
+    "name": "ガラクタロード",
+    "baseName": "ガラクタロード",
+    "isSkinVariant": false,
+    "isLimited": false,
+    "plan": "Sense",
+    "variants": [
+      "0",
+      "1"
+    ],
+    "images": {
+      "0": "assets/cidol/cidol-hume-3-020_0.webp",
+      "1": "assets/cidol/cidol-hume-3-020_1.webp"
     },
     "stats": {
       "vo": 50,
