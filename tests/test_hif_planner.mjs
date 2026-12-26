@@ -78,13 +78,13 @@ const CHAR_ALIASES = {
   ttmr: ['ttmr', '月村手毬', '月村', '手毬', '手球'],
 };
 
-test('HIF 引擎编译与 3030/3030 线性百分比校验通过', () => {
+test('HIF 引擎编译与 3060/3060 线性百分比校验通过', () => {
   const hifCardsJson = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'data', 'hif_cards.json'), 'utf8'));
   const engine = HifPlanner.loadHifEngine(PLUGIN_DIR);
   assert.equal(engine.cardCount, hifCardsJson.cards.length);
-  assert.equal(engine.cardCount, 202);
+  assert.equal(engine.cardCount, 204);
   assert.equal(engine.totalChecks, engine.cardCount * 15);
-  assert.equal(engine.verifiedCount, 3030);
+  assert.equal(engine.verifiedCount, 3060);
 });
 
 test('HIF 求解引擎三组黄金基准与 Python v2 100% 一致且耗时 < 2.5s', () => {
@@ -966,4 +966,60 @@ test('CHAR_BASE_STATS 覆盖全部 14 位偶像且 kllj / atbm / hkne 含完整 
     viRate: 20.0,
   });
   assert.deepEqual(HifPlanner.idolAttrOrder(HifPlanner.getIdolRealStats(cidolByKey['hkne-3-000'])), [3, 1, 2]);
+});
+
+test('12.26 官方解包新卡 3-0119 (いたずらチャンス♪) 与 3-0137 (我々に不可能はないッ！) 0~4 破求值与求解校验', () => {
+  const engine = HifPlanner.loadHifEngine(PLUGIN_DIR);
+  const hifCardsJson = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, 'data', 'hif_cards.json'), 'utf8'));
+
+  const baseR = {
+    B11: 1400, B12: 400, B13: 200,
+    B14: 8, B15: 8, B16: 0,
+    B17: 0, B18: 0, B19: 0,
+    B20: 0, B21: 0, B22: 0,
+    ...HifPlanner.BASE_HIF_ACTIONS,
+  };
+
+  // 1. 3-0119 いたずらチャンス♪：4破主练(8SP/1400蓝/B35=6/B45=12) = 119 + 80 + 48 + 136 + 40 + 70 = 493；0破 = 91 + 60 + 36 + 104 + 30 + 70 = 391
+  const c3119 = hifCardsJson.cards.find((c) => c.supportKey === '3-0119');
+  assert.ok(c3119);
+  assert.equal(c3119.attr, 2);
+  assert.equal(c3119.plan, 2);
+  assert.equal(c3119.isSp, 0);
+  assert.equal(HifPlanner.compileCardExpr(c3119.exprs.withItem['4'][0])(baseR, false), 493);
+  assert.equal(HifPlanner.compileCardExpr(c3119.exprs.noItem['4'][0])(baseR, false), 423);
+  assert.equal(HifPlanner.compileCardExpr(c3119.exprs.withItem['0'][0])(baseR, false), 391);
+  // 0 次蓝 SP 时道具不得白嫖 +70（2 属 slot1 对应 B12=400, B18=0 -> 34 + 80 + 48 + 0 + 40 + 0 = 202）
+  assert.equal(HifPlanner.compileCardExpr(c3119.exprs.withItem['4'][1])(baseR, false), 202);
+  // 1 次蓝 SP 道具触发 1 次 (+35)
+  assert.equal(
+    HifPlanner.compileCardExpr(c3119.exprs.withItem['4'][1])({ ...baseR, B18: 1 }, false) -
+      HifPlanner.compileCardExpr(c3119.exprs.noItem['4'][1])({ ...baseR, B18: 1 }, false),
+    35
+  );
+  // 删卡超过 4 次封顶为 4
+  assert.equal(
+    HifPlanner.compileCardExpr(c3119.exprs.noItem['4'][0])({ ...baseR, B35: 10 }, false),
+    HifPlanner.compileCardExpr(c3119.exprs.noItem['4'][0])({ ...baseR, B35: 4 }, false)
+  );
+
+  // 2. 3-0137 我々に不可能はないッ！：4破主练(8SP/B30=6/B45=12) = 65 + 104 + 30 + 40 + 40 = 279；0破 = 52 + 72 + 24 + 30 + 40 = 218
+  const c3137 = hifCardsJson.cards.find((c) => c.supportKey === '3-0137');
+  assert.ok(c3137);
+  assert.equal(c3137.attr, 1);
+  assert.equal(c3137.plan, 2);
+  assert.equal(c3137.isSp, 1);
+  assert.equal(HifPlanner.compileCardExpr(c3137.exprs.withItem['4'][0])(baseR, false), 279);
+  assert.equal(HifPlanner.compileCardExpr(c3137.exprs.noItem['4'][0])(baseR, false), 239);
+  assert.equal(HifPlanner.compileCardExpr(c3137.exprs.withItem['0'][0])(baseR, false), 218);
+  // B45=0 (纯好印象不抓干劲) 时道具归零
+  assert.equal(HifPlanner.compileCardExpr(c3137.exprs.withItem['4'][0])({ ...baseR, B45: 0 }, false), 239);
+
+  // 3. 实际代入求解器：新理性琴音 fktn-3-018 全 4 破必选 3-0119 上阵
+  const rFktn = HifPlanner.solveBestHifDeck(cidolByKey['fktn-3-018'], null, engine, supportByKey);
+  assert.equal(rFktn.ok, true);
+  assert.ok(
+    rFktn.result.cards.some((c) => c.supportKey === '3-0119'),
+    '新理性蓝怪兽 3-0119 应在全 4 破理性琴音最优阵容中上阵'
+  );
 });

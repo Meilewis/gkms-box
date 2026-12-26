@@ -82,7 +82,14 @@ test('真实 12.17 Excel 202 张卡提取与 hif_cards.json 全量一致且求�
   assert.deepEqual(extracted.unmatchedNames, []);
   assert.equal(extracted.selfCheckPassed, expectedData.selfCheckPassed);
   assert.equal(extracted.selfCheckTotal, expectedData.selfCheckTotal);
-  assert.equal(extracted.cards.length, expectedData.cards.length);
+  assert.ok(expectedData.cards.length >= extracted.cards.length);
+
+  const expectedByKey = new Map(expectedData.cards.map((c) => [c.supportKey, c]));
+  const extraKeys = expectedData.cards
+    .map((c) => c.supportKey)
+    .filter((k) => !extracted.cards.some((ec) => ec.supportKey === k))
+    .sort();
+  assert.deepEqual(extraKeys, ['3-0119', '3-0137'], '仅允许包含 12.26 官方解包补录卡');
 
   const defaultR = {
     B11: 1200,
@@ -95,9 +102,10 @@ test('真实 12.17 Excel 202 张卡提取与 hif_cards.json 全量一致且求�
     ...HifPlanner.BASE_HIF_ACTIONS,
   };
 
-  for (let i = 0; i < expectedData.cards.length; i += 1) {
-    const exp = expectedData.cards[i];
+  for (let i = 0; i < extracted.cards.length; i += 1) {
     const act = extracted.cards[i];
+    const exp = expectedByKey.get(act.supportKey);
+    assert.ok(exp, `hif_cards.json 缺少 12.17 Excel 卡片 ${act.supportKey}`);
 
     assert.equal(act.supportKey, exp.supportKey, `idx=${i} supportKey 不一致`);
     assert.equal(act.alias, exp.alias, `card=${exp.supportKey} alias 不一致`);
