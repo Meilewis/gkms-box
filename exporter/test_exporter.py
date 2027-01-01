@@ -213,6 +213,52 @@ console.log('CROSS_CHECK_OK');
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
+    def test_force_close_and_restore_kills_game_and_retries_locked_files(self) -> None:
+        from unittest.mock import patch
+
+        tmp_dir = Path(tempfile.mkdtemp(prefix="gkms_force_restore_"))
+        try:
+            # 1. 无待还原文件时，绝不调用 kill_game（不误杀用户正常开着的游戏）
+            with patch.object(exp, "list_gakumas_pids", return_value=[12345]), patch.object(
+                exp, "kill_game"
+            ) as mock_kill:
+                ok, errs = exp.force_close_and_restore(tmp_dir, retries=3, retry_delay=0.01)
+                self.assertTrue(ok)
+                self.assertEqual(errs, [])
+                mock_kill.assert_not_called()
+
+            # 2. 有待还原文件且游戏运行中 -> 强制 kill_game，且前 2 次文件锁释放延迟重试第 3 次成功
+            (tmp_dir / exp.SENTINEL_NAME).write_text("planted", encoding="utf-8")
+            calls = {"n": 0}
+            real_restore = exp.restore_session_files
+
+            def flaky_restore(gdir, errors=None):
+                calls["n"] += 1
+                if calls["n"] < 3:
+                    if errors is not None:
+                        errors.append("模拟短暂句柄占用")
+                    return True
+                return real_restore(gdir, errors=errors)
+
+            pids_seq = [[8888], [], [], []]
+
+            def fake_pids():
+                return pids_seq.pop(0) if pids_seq else []
+
+            logs: list[str] = []
+            with patch.object(exp, "list_gakumas_pids", side_effect=fake_pids), patch.object(
+                exp, "kill_game", return_value=1
+            ) as mock_kill, patch.object(exp, "restore_session_files", side_effect=flaky_restore):
+                ok, errs = exp.force_close_and_restore(tmp_dir, retries=5, retry_delay=0.01, on_log=logs.append)
+                self.assertTrue(ok)
+                self.assertEqual(errs, [])
+                mock_kill.assert_called_once()
+                self.assertEqual(calls["n"], 3)
+                self.assertFalse((tmp_dir / exp.SENTINEL_NAME).exists())
+                self.assertTrue(any("强制还原" in m for m in logs))
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -38,13 +38,13 @@ DISCLAIMER_WAIT_SECONDS = 5
 DISCLAIMER_TEXT = """【一、使用风险与免责声明】
 1. 抓取和生成长码在本地进行。仅在填写短码服务地址后（自动或点击「生成短码」）才会将 S 卡和 P 卡编码上传到你填写的短码服务；原始 JSON 不会上传。
 2. 导出过程需要结束当前游戏进程，并在游戏目录临时放置代理 DLL（winmm.dll、winmm_real.dll、xinput9_1_0.dll、version.dll 及会话配置）以在本地只读读取持有列表（不修改游戏内存与存档）。尽管不篡改游戏数据，仍属于非官方第三方插件加载行为，存在潜在违反游戏服务条款或触发检测的风险。
-3. 使用本软件产生的一切后果与风险均由使用者本人自行承担。导出前会自动将游戏目录原有文件备份至 `.gkms_box_backup`，使用完毕后请先退出游戏并点击「停止并还原文件」（或直接关闭本软件）以恢复游戏目录原状，勿长期保留临时文件进入游戏。
+3. 使用本软件产生的一切后果与风险均由使用者本人自行承担。导出前会自动将游戏目录原有文件备份至 `.gkms_box_backup`；关闭本软件时会强制自动结束正在运行的游戏并立即还原所有游戏目录原文件（无需手动操作），以确保不会残留临时文件。
 
 【二、使用方法】
 1. 软件启动时会自动请求管理员权限，并自动探测含 gakumas.exe 的游戏目录（未识别时可手动点击「浏览…」选择）。
 2. 如需直接出 9 位短码，请在「Bot 短码服务」填入你的网页地址（例如 https://box.example.com，会自动保存记住）；留空则纯本地离线出长码。
 3. 点击「开始导出（重启游戏并抓取）」，等待 DMM Game Player 拉起游戏并登录进入游戏主界面，软件会自动接收持有数据并生成适配 gkms-box / Koishi 机器人的绑定码。若 DMM 自动拉起失败，可先点「手动就绪」再自行从 DMM 启动游戏。
-4. 导出完成后请先退出游戏，再点击「停止并还原文件」（或直接关闭本软件）以恢复游戏目录原状。
+4. 导出完成并复制代码后，直接关闭本软件（或点击「停止并还原文件」），软件将自动关闭游戏并强制还原游戏目录原状。
 
 【三、来源声明、版权与侵删】
 1. 来源说明：本工具底层抓取机制与实现借鉴自群友「病毒佬」发布的原版 Box 导出器，此处面向 gkms-box / Koishi 机器人编码格式与 Cloudflare 短码接口做了纯本地离线/自建服务适配改写，特此致谢并说明。
@@ -606,9 +606,64 @@ def has_pending_session_files(game_dir: Path | None) -> bool:
         return False
     return (
         (game_dir / BACKUP_DIR_NAME / MANIFEST_NAME).is_file()
+        or (game_dir / BACKUP_DIR_NAME).exists()
         or (game_dir / SENTINEL_NAME).exists()
         or (game_dir / WINMM_SENTINEL_NAME).exists()
     )
+
+
+def force_close_and_restore(
+    game_dir: Path | None,
+    *,
+    retries: int = 12,
+    retry_delay: float = 0.25,
+    on_log=None,
+) -> tuple[bool, list[str]]:
+    """强制结束占用 DLL 的游戏进程并带重试还原全部原文件；仅在存在未还原临时文件时才结束游戏。"""
+    if not has_pending_session_files(game_dir) or game_dir is None:
+        return True, []
+
+    def _log(msg: str) -> None:
+        if callable(on_log):
+            try:
+                on_log(msg)
+            except Exception:
+                pass
+
+    errors: list[str] = []
+    if list_gakumas_pids():
+        _log("检测到游戏仍在运行，正在强制关闭 gakumas.exe 以释放 DLL 占用…")
+        try:
+            killed = kill_game()
+            _log(f"已结束 {killed} 个游戏进程，正在还原原游戏文件…")
+        except Exception as exc:
+            errors.append(f"强制结束游戏进程失败：{exc}")
+            return False, errors
+
+    attempts = max(1, int(retries))
+    last_errors: list[str] = []
+    for idx in range(attempts):
+        # 若中途游戏又被重新拉起，再次确保进程已退出
+        if idx > 0 and list_gakumas_pids():
+            try:
+                kill_game()
+            except Exception as exc:
+                last_errors = [f"强制结束游戏进程失败：{exc}"]
+                time.sleep(retry_delay)
+                continue
+        cur_errors: list[str] = []
+        busy = restore_session_files(game_dir, errors=cur_errors)
+        if not busy:
+            _log("已强制还原游戏目录全部原文件并清理临时备份。")
+            return True, []
+        last_errors = cur_errors
+        # 备份清单损坏/原备份缺失属于确定性异常，无需无意义空等重试
+        if any(("损坏" in e or "格式异常" in e or "缺失" in e) for e in cur_errors):
+            break
+        if idx + 1 < attempts:
+            time.sleep(retry_delay)
+
+    return False, last_errors or ["部分文件仍被占用，请确认游戏与安全软件未锁定目标文件后重试。"]
 
 
 # ---------------------------------------------------------------------------
@@ -1203,6 +1258,8 @@ class ExporterApp(tk.Tk):
 
         self.stop_event = threading.Event()
         self.pipe_ready = False
+        self._closing = False
+        self.planted_game_dir: Path | None = None
         self.last_payload: dict | None = None
         self.support_code = ""
         self.cidol_code = ""
@@ -1272,7 +1329,7 @@ class ExporterApp(tk.Tk):
         ).pack(anchor="w")
         tk.Label(
             hdr,
-            text="本地抓取精准 0~4 破长码；填好 Bot 短码服务地址后，游戏进入主页即自动生成并复制 9 位短码。",
+            text="本地抓取精准 0~4 破长码并自动出短码；关闭本软件时会自动结束游戏并强制还原原游戏文件。",
             font=("Microsoft YaHei UI", 9),
             bg="#F7F6F4",
             fg="#6E6A66",
@@ -1427,6 +1484,7 @@ class ExporterApp(tk.Tk):
             self.log(f"手动就绪失败：{exc}")
             messagebox.showerror("手动就绪失败", f"{exc}\n\n若游戏正在运行，请先退出游戏后再试。")
             return
+        self.planted_game_dir = gdir
         self.status_var.set("代理组件已就位，请从 DMM 启动游戏进入主页")
         self.log("手动就绪完成：" + "，".join(notes))
 
@@ -1452,6 +1510,7 @@ class ExporterApp(tk.Tk):
             if killed:
                 self.log(f"已结束 {killed} 个运行中的游戏进程。")
             notes = plant_session_files(game_dir)
+            self.planted_game_dir = game_dir
             self.log("临时组件就位：" + ("，".join(notes) if notes else "已使用当前会话文件"))
             launch_game(game_dir)
             self.after(0, lambda: self.status_var.set("游戏已启动，等待登录进主页自动抓取…"))
@@ -1614,52 +1673,74 @@ class ExporterApp(tk.Tk):
                 return
             self.log(f"已保存 JSON 到：{dst}")
 
+    def _collect_restore_dirs(self) -> list[Path]:
+        dirs: list[Path] = []
+        seen: set[str] = set()
+        for cand in (self.planted_game_dir, Path(self.game_dir_var.get().strip()) if self.game_dir_var.get().strip() else None):
+            if cand is None or not cand.is_dir():
+                continue
+            key = str(cand.resolve()).lower()
+            if key not in seen:
+                seen.add(key)
+                dirs.append(cand)
+        return dirs
+
     def _restore_only(self) -> None:
-        raw_dir = self.game_dir_var.get().strip()
-        if not raw_dir:
+        targets = [d for d in self._collect_restore_dirs() if has_pending_session_files(d)]
+        if not targets:
+            self.status_var.set("当前无需还原（游戏目录已是原状）")
+            self.log("当前没有未还原的临时会话文件。")
             return
-        gdir = Path(raw_dir)
-        if not gdir.is_dir():
-            return
-        if list_gakumas_pids():
-            if messagebox.askyesno("游戏仍在运行", "需要先关闭 gakumas.exe 才能还原临时 DLL，是否立即关闭？"):
-                try:
-                    kill_game()
-                except Exception as exc:
-                    self.log(f"关闭游戏进程失败：{exc}")
-                    messagebox.showerror("关闭游戏失败", str(exc))
-                    return
-            else:
-                return
-        restore_errors: list[str] = []
-        busy = restore_session_files(gdir, errors=restore_errors)
-        for err_msg in restore_errors:
-            self.log(f"还原异常：{err_msg}")
-        if busy:
-            detail = (
-                "\n".join(restore_errors)
-                if restore_errors
-                else "部分文件仍被占用或备份清单异常，请确认游戏完全退出并核查备份目录。"
-            )
-            messagebox.showwarning("部分文件仍被占用或还原异常", detail)
+        self.status_var.set("正在关闭游戏并强制还原原文件…")
+        self.update_idletasks()
+        all_errors: list[str] = []
+        for gdir in targets:
+            ok, errs = force_close_and_restore(gdir, on_log=self.log)
+            if not ok:
+                all_errors.extend(errs)
+        if all_errors:
+            self.status_var.set("部分文件还原失败（请看弹窗提示）")
+            messagebox.showwarning("还原未完全完成", "\n".join(all_errors))
         else:
-            self.status_var.set("已还原游戏目录原文件")
-            self.log("已还原游戏目录原有文件并清理临时备份。")
+            self.planted_game_dir = None
+            self.status_var.set("已强制还原游戏目录原文件")
 
     def _on_close(self) -> None:
-        self.stop_event.set()
-        raw_dir = self.game_dir_var.get().strip()
-        if raw_dir:
-            gdir = Path(raw_dir)
-            if has_pending_session_files(gdir):
-                if list_gakumas_pids():
-                    messagebox.showinfo(
-                        "提示：尚未还原临时文件",
-                        "检测到游戏仍在运行，临时替换的 DLL 尚被占用。\n请在退出游戏后再次打开本导出器（会自动把原文件无损还原）。",
-                    )
-                else:
-                    restore_session_files(gdir)
-        self.destroy()
+        if self._closing:
+            return
+        self._closing = True
+        try:
+            targets = [d for d in self._collect_restore_dirs() if has_pending_session_files(d)]
+            while targets:
+                self.status_var.set("正在关闭游戏并强制还原原游戏文件，请稍候…")
+                self.update_idletasks()
+                all_errors: list[str] = []
+                remaining_targets: list[Path] = []
+                for gdir in targets:
+                    ok, errs = force_close_and_restore(gdir, on_log=self.log)
+                    if not ok:
+                        remaining_targets.append(gdir)
+                        all_errors.extend(errs)
+                if not remaining_targets:
+                    self.planted_game_dir = None
+                    break
+                detail = "\n".join(all_errors) if all_errors else "仍有临时文件被占用无法还原。"
+                retry = messagebox.askretrycancel(
+                    "必须先还原游戏原文件",
+                    f"关闭前强制还原游戏目录原文件未完成：\n{detail}\n\n"
+                    "为避免游戏目录残留临时 DLL，请先手动关闭可能占用文件的程序后点「重试」；\n"
+                    "点「取消」将返回导出器界面（不会退出）。",
+                )
+                if not retry:
+                    self.status_var.set("还原未完成，已取消退出")
+                    self._closing = False
+                    return
+                targets = remaining_targets
+            self.stop_event.set()
+            self.destroy()
+        except Exception as exc:
+            self._closing = False
+            messagebox.showerror("关闭前还原异常", f"强制还原过程中发生错误：{exc}\n已取消退出，请先处理后再关闭。")
 
 
 def run_selftest() -> int:
