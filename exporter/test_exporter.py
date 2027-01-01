@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""验证 gkms_local_exporter.py 生成的代码与 gkms-box/koishi-plugin/codec.js 100% 互通。"""
+"""验证 gkms_local_exporter.py 的编解码互通、完整会话组件备份还原与常驻命名管道循环。"""
 
 from __future__ import annotations
 
 import base64
+import ctypes
 import json
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 
 import gkms_local_exporter as exp
@@ -42,7 +45,6 @@ class LocalExporterCodecTest(unittest.TestCase):
         self.assertEqual(cid_cnt, 3)
         self.assertEqual(base64.b64decode(cid_b64).decode("ascii"), "amao-3-023,atbm-3-020,hski-1-000")
 
-        # 用 Node 跑真实 codec.js 解码并回环校验
         node_bin = str(NODE_EXE) if NODE_EXE.is_file() else "node"
         script = f"""
 const assert = require('assert');
@@ -69,42 +71,134 @@ console.log('CROSS_CHECK_OK');
         self.assertFalse(exp.can_accept_disclaimer(1, True))
         self.assertFalse(exp.can_accept_disclaimer(0, False))
         self.assertTrue(exp.can_accept_disclaimer(0, True))
-        for kw in ("风险", "代理 DLL", "使用方法", "停止并还原文件", "病毒佬", "本地离线", "禁止商用", "版权", "侵删"):
+        for kw in ("风险", "代理 DLL", "winmm.dll", "使用方法", "停止并还原文件", "病毒佬", "本地离线", "禁止商用", "版权", "侵删"):
             self.assertIn(kw, exp.DISCLAIMER_TEXT)
 
-    def test_single_proxy_dll_only(self) -> None:
-        self.assertEqual(exp.SESSION_REL_PATHS, ("xinput9_1_0.dll",))
-        self.assertNotIn("winmm.dll", exp.SESSION_REL_PATHS)
-        self.assertNotIn("version.dll", exp.SESSION_REL_PATHS)
+    def test_full_session_proxy_set_present(self) -> None:
+        for req in (
+            "xinput9_1_0.dll",
+            "winmm.dll",
+            "winmm_real.dll",
+            "version.dll",
+            "gakumas-local/config.json",
+            "gakumas-local/localizationConfig.json",
+            "gakumas-local/version.txt",
+        ):
+            self.assertIn(req, exp.SESSION_REL_PATHS)
 
-    def test_plant_and_restore_roundtrip(self) -> None:
+    def test_plant_and_restore_full_session_and_reuse_backup(self) -> None:
         game_env = Path(__file__).resolve().parent / "game_env"
-        if not (game_env / "xinput9_1_0.dll").is_file():
-            self.skipTest("game_env/xinput9_1_0.dll 不存在")
+        if not (game_env / "winmm.dll").is_file():
+            self.skipTest("game_env/winmm.dll 不存在")
         tmp_dir = Path(tempfile.mkdtemp(prefix="gkms_plant_test_"))
         try:
             (tmp_dir / "gakumas.exe").write_bytes(b"GAME")
-            (tmp_dir / "version.dll").write_bytes(b"ORIG_VERSION_DLL")
+            (tmp_dir / "version.dll").write_bytes(b"ORIG_VERSION_DLL_146K")
             (tmp_dir / "gakumas-local").mkdir(parents=True, exist_ok=True)
             (tmp_dir / "gakumas-local" / "config.json").write_text('{"orig": true}', encoding="utf-8")
+            (tmp_dir / "gakumas-local" / "localizationConfig.json").write_text('{"lang": "zh"}', encoding="utf-8")
+            (tmp_dir / "gakumas-local" / "version.txt").write_text("v2.3.74", encoding="utf-8")
 
-            notes = exp.plant_session_files(tmp_dir)
-            self.assertGreater(len(notes), 0)
+            notes1 = exp.plant_session_files(tmp_dir)
+            self.assertTrue(any("新建原始备份" in n for n in notes1))
             self.assertTrue((tmp_dir / "xinput9_1_0.dll").is_file())
-            self.assertFalse((tmp_dir / "winmm.dll").exists())
-            self.assertFalse((tmp_dir / "winmm_real.dll").exists())
-            # 确认绝不修改用户原有的 version.dll 与汉化配置
-            self.assertEqual((tmp_dir / "version.dll").read_bytes(), b"ORIG_VERSION_DLL")
-            self.assertEqual((tmp_dir / "gakumas-local" / "config.json").read_text("utf-8"), '{"orig": true}')
+            self.assertTrue((tmp_dir / "winmm.dll").is_file())
+            self.assertTrue((tmp_dir / "winmm_real.dll").is_file())
+            self.assertEqual((tmp_dir / "version.dll").read_bytes(), (game_env / "version.dll").read_bytes())
+            self.assertTrue(exp.has_pending_session_files(tmp_dir))
+
+            # 连续第二次 plant 必须续用已有原始备份，绝不能把会话版 version.dll 覆盖进备份
+            notes2 = exp.plant_session_files(tmp_dir)
+            self.assertTrue(any("续用已有备份" in n for n in notes2))
+            self.assertEqual(
+                (tmp_dir / exp.BACKUP_DIR_NAME / "version.dll").read_bytes(),
+                b"ORIG_VERSION_DLL_146K",
+            )
 
             busy = exp.restore_session_files(tmp_dir)
             self.assertFalse(busy)
             self.assertFalse((tmp_dir / "xinput9_1_0.dll").exists())
+            self.assertFalse((tmp_dir / "winmm.dll").exists())
+            self.assertFalse((tmp_dir / "winmm_real.dll").exists())
             self.assertFalse((tmp_dir / exp.BACKUP_DIR_NAME).exists())
-            self.assertEqual((tmp_dir / "version.dll").read_bytes(), b"ORIG_VERSION_DLL")
+            self.assertFalse(exp.has_pending_session_files(tmp_dir))
+            self.assertEqual((tmp_dir / "version.dll").read_bytes(), b"ORIG_VERSION_DLL_146K")
             self.assertEqual((tmp_dir / "gakumas-local" / "config.json").read_text("utf-8"), '{"orig": true}')
+            self.assertEqual((tmp_dir / "gakumas-local" / "version.txt").read_text("utf-8"), "v2.3.74")
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_restore_compatible_with_original_v1_manifest(self) -> None:
+        """验证能安全还原原版 Box导出器1.0.exe 留下的 manifest.json 备份。"""
+        tmp_dir = Path(tempfile.mkdtemp(prefix="gkms_v1_manifest_"))
+        try:
+            bak_dir = tmp_dir / exp.BACKUP_DIR_NAME
+            (bak_dir / "gakumas-local").mkdir(parents=True, exist_ok=True)
+            (tmp_dir / "gakumas-local").mkdir(parents=True, exist_ok=True)
+            (tmp_dir / "winmm.dll").write_bytes(b"SESSION_WINMM")
+            (tmp_dir / "winmm_real.dll").write_bytes(b"SESSION_WINMM_REAL")
+            (tmp_dir / "version.dll").write_bytes(b"SESSION_VER")
+            (tmp_dir / "gakumas-local" / "version.txt").write_text("v2.3.64", encoding="utf-8")
+            (bak_dir / "version.dll").write_bytes(b"ORIG_VER")
+            (bak_dir / "gakumas-local" / "version.txt").write_text("v2.3.74", encoding="utf-8")
+            v1_manifest = {
+                "version": 1,
+                "created_at": "2026-12-26T15:30:36+00:00",
+                "files": {
+                    "winmm.dll": {"existed": False, "backup": None},
+                    "winmm_real.dll": {"existed": False, "backup": None},
+                    "version.dll": {"existed": True, "backup": "version.dll"},
+                    "gakumas-local/version.txt": {"existed": True, "backup": "gakumas-local/version.txt"},
+                },
+            }
+            (bak_dir / exp.MANIFEST_NAME).write_text(json.dumps(v1_manifest), encoding="utf-8")
+
+            busy = exp.restore_session_files(tmp_dir)
+            self.assertFalse(busy)
+            self.assertFalse((tmp_dir / "winmm.dll").exists())
+            self.assertFalse((tmp_dir / "winmm_real.dll").exists())
+            self.assertEqual((tmp_dir / "version.dll").read_bytes(), b"ORIG_VER")
+            self.assertEqual((tmp_dir / "gakumas-local" / "version.txt").read_text("utf-8"), "v2.3.74")
+            self.assertFalse(bak_dir.exists())
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    def test_persistent_pipe_receives_multiple_pushes(self) -> None:
+        """验证常驻命名管道在收到首次空包后不退出，能继续收到第二条真实持有列表。"""
+        orig_name = exp.PIPE_NAME
+        test_pipe_name = rf"\\.\pipe\gkms_box_test_{int(time.time() * 1000)}"
+        exp.PIPE_NAME = test_pipe_name
+        received: list[dict] = []
+        logs: list[str] = []
+        stop_ev = threading.Event()
+        try:
+            pipe, event = exp._create_overlapped_pipe()
+            t = threading.Thread(
+                target=exp.serve_pipe_loop,
+                args=(pipe, event, stop_ev, received.append, logs.append),
+                daemon=True,
+            )
+            t.start()
+            time.sleep(0.1)
+
+            # 模拟游戏先发一条空列表，再发一条有效列表
+            for payload in (
+                {"idol": [], "support": []},
+                {"idol": [{"idolCardId": "i_card-fktn-3-013"}], "support": [{"supportCardId": "s_card-3-0030", "levelLimitRank": "SupportCardLevelLimitRank_2"}]},
+            ):
+                raw = json.dumps(payload).encode("utf-8")
+                with open(test_pipe_name, "wb") as f:
+                    f.write(raw)
+                time.sleep(0.15)
+
+            stop_ev.set()
+            t.join(timeout=3.0)
+            self.assertFalse(t.is_alive(), "stop_event 置位后常驻管道线程必须干净退出")
+            self.assertEqual(len(received), 2)
+            self.assertEqual(received[0], {"idol": [], "support": []})
+            self.assertEqual(received[1]["support"][0]["supportCardId"], "s_card-3-0030")
+        finally:
+            exp.PIPE_NAME = orig_name
 
     def test_corrupt_manifest_preserves_backup_dir(self) -> None:
         tmp_dir = Path(tempfile.mkdtemp(prefix="gkms_corrupt_bak_"))

@@ -2,10 +2,11 @@
 """《学园偶像大师》纯本地 BOX 代码导出器（仅适配 gkms-box / Koishi Bot）。
 
 特点：
-1. 本地导出长码，可手动上传两段卡片代码生成 Bot 短码；
+1. 本地抓取游戏持有列表并生成标准 Base64 长码，配置短码服务地址后可在抓取成功时自动上传生成 Bot 9 位短码；
 2. 支援卡码严格生成 `{rarity}-{num}-{breakLevel}`（0~4破）的 Base64，
    P 偶像码严格生成 `{char}-{rarity}-{3位num}` 的 Base64，与 gkms-box codec.js 100% 一致；
-3. 导出前自动备份游戏目录原有文件至 `.gkms_box_backup`，退出或停止时自动还原。
+3. 会话期间完整投放与原版一致的 `game_env/` 代理组件（含 `winmm.dll` / `winmm_real.dll` / `xinput9_1_0.dll` / `version.dll` 等），
+   导出前自动备份游戏目录原有文件至 `.gkms_box_backup`（兼容原版 manifest.json），退出或停止时自动无损还原。
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from __future__ import annotations
 import base64
 import ctypes
 from ctypes import wintypes
+from datetime import datetime, timezone
 import http.client
 import json
 import os
@@ -34,26 +36,28 @@ import uuid
 APP_TITLE = "学马仕 BOX 本地导出器（gkms-box 短码版）"
 DISCLAIMER_WAIT_SECONDS = 5
 DISCLAIMER_TEXT = """【一、使用风险与免责声明】
-1. 抓取和生成长码在本地进行。点击「生成短码」才会将 S 卡和 P 卡代码上传到你填写的短码服务；原始 JSON 不参与上传。
-2. 导出过程需要结束当前游戏进程，并在游戏目录临时放置代理 DLL（xinput9_1_0.dll 等）以在本地只读读取持有列表（不修改游戏内存与存档）。尽管不篡改游戏数据，仍属于非官方第三方插件加载行为，存在潜在违反游戏服务条款或触发检测的风险。
-3. 使用本软件产生的一切后果与风险均由使用者本人自行承担。导出前会自动将游戏目录原有文件备份至 `.gkms_box_backup`，使用完毕后请务必还原，勿长期保留临时文件进入游戏。
+1. 抓取和生成长码在本地进行。仅在填写短码服务地址后（自动或点击「生成短码」）才会将 S 卡和 P 卡编码上传到你填写的短码服务；原始 JSON 不会上传。
+2. 导出过程需要结束当前游戏进程，并在游戏目录临时放置代理 DLL（winmm.dll、winmm_real.dll、xinput9_1_0.dll、version.dll 及会话配置）以在本地只读读取持有列表（不修改游戏内存与存档）。尽管不篡改游戏数据，仍属于非官方第三方插件加载行为，存在潜在违反游戏服务条款或触发检测的风险。
+3. 使用本软件产生的一切后果与风险均由使用者本人自行承担。导出前会自动将游戏目录原有文件备份至 `.gkms_box_backup`，使用完毕后请先退出游戏并点击「停止并还原文件」（或直接关闭本软件）以恢复游戏目录原状，勿长期保留临时文件进入游戏。
 
 【二、使用方法】
-1. 建议右键「以管理员身份运行」本工具，并确认上方「游戏目录」指向包含 gakumas.exe 的路径。
-2. 点击「开始导出（重启游戏并抓取）」，等待 DMM Game Player 拉起游戏并登录进入游戏主界面，软件会自动接收持有数据并生成适配 gkms-box / Koishi 机器人的绑定码。
-3. 填写 QQ 机器人的短码服务地址，点击「生成短码」，复制显示的绑定指令。也可以单独复制各栏的长码指令。
+1. 软件启动时会自动请求管理员权限，并自动探测含 gakumas.exe 的游戏目录（未识别时可手动点击「浏览…」选择）。
+2. 如需直接出 9 位短码，请在「Bot 短码服务」填入你的网页地址（例如 https://box.example.com，会自动保存记住）；留空则纯本地离线出长码。
+3. 点击「开始导出（重启游戏并抓取）」，等待 DMM Game Player 拉起游戏并登录进入游戏主界面，软件会自动接收持有数据并生成适配 gkms-box / Koishi 机器人的绑定码。若 DMM 自动拉起失败，可先点「手动就绪」再自行从 DMM 启动游戏。
 4. 导出完成后请先退出游戏，再点击「停止并还原文件」（或直接关闭本软件）以恢复游戏目录原状。
 
 【三、来源声明、版权与侵删】
-1. 来源说明：本工具底层抓取机制与实现抄袭/借鉴自群友「病毒佬」发布的原版 Box 导出器，此处仅面向个人 gkms-box / Koishi 机器人编码格式做了纯本地离线适配改写，特此致谢并说明。
+1. 来源说明：本工具底层抓取机制与实现借鉴自群友「病毒佬」发布的原版 Box 导出器，此处面向 gkms-box / Koishi 机器人编码格式与 Cloudflare 短码接口做了纯本地离线/自建服务适配改写，特此致谢并说明。
 2. 使用限制：本工具仅供个人本地离线使用与同好交流，禁止商用，严禁用于任何售卖或盈利传播。
 3. 版权与侵删：《学园偶像大师》（学園アイドルマスター）游戏及相关内容版权归 © Bandai Namco Entertainment Inc. / QualiArts, Inc. 所有，本工具与官方无关；如原工具作者「病毒佬」或版权方认为存在侵权，请随时联系，第一时间删除（侵删）。"""
+
 PIPE_NAME = r"\\.\pipe\gkms_box_export"
 BACKUP_DIR_NAME = ".gkms_box_backup"
 MANIFEST_NAME = "manifest.json"
 SENTINEL_NAME = "gkms_box_planted.txt"
 WINMM_SENTINEL_NAME = "gkms_box_winmm_planted.txt"
 CONF_FILE_NAME = "gkms-game-dir.txt"
+API_CONF_FILE_NAME = "gkms-api-url.txt"
 MAX_PIPE_BYTES = 4 * 1024 * 1024
 
 SUPPORT_ID_RE = re.compile(r"^s_card-([123])-(\d{4})$")
@@ -72,8 +76,18 @@ DMM_PLAYER_CANDIDATES = (
     Path(r"C:\Program Files (x86)\DMMGamePlayer\DMMGamePlayer.exe"),
 )
 
-# 仅部署单一的 xinput9_1_0.dll 代理入口（不触碰游戏原有的 version.dll 与汉化插件，避免与 winmm.dll 双重 Hook 死锁）
-SESSION_REL_PATHS = ("xinput9_1_0.dll",)
+# 与原版 Box 导出器一致的完整会话组件：
+# UnityPlayer.dll 静态导入 WINMM.dll 与 VERSION.dll（而非 xinput9_1_0.dll），
+# 因此必须配对投放 winmm.dll + winmm_real.dll 及兼容会话基线，退出时按 manifest.json 完整还原。
+SESSION_REL_PATHS = (
+    "xinput9_1_0.dll",
+    "winmm.dll",
+    "winmm_real.dll",
+    "version.dll",
+    "gakumas-local/config.json",
+    "gakumas-local/localizationConfig.json",
+    "gakumas-local/version.txt",
+)
 
 # ---------------------------------------------------------------------------
 # 核心编解码（与 gkms-box/koishi-plugin/codec.js 保持 100% 一致）
@@ -174,18 +188,13 @@ def find_bundled_resource(rel_path: str) -> Path | None:
 
 
 def find_game_dir() -> Path | None:
-    """自动探测游戏安装目录（优先读取上次保存的配置）。"""
+    """自动探测游戏安装目录（优先读取上次保存的配置，其次 DMM 配置与常见路径）。"""
     conf_file = app_base_dir() / CONF_FILE_NAME
     if conf_file.is_file():
         saved = conf_file.read_text("utf-8", errors="ignore").strip()
         if saved and (Path(saved) / "gakumas.exe").is_file():
             return Path(saved)
 
-    for d in DEFAULT_GAME_DIRS:
-        if (d / "gakumas.exe").is_file():
-            return d
-
-    # 尝试从 DMM Game Player 配置读取安装路径
     appdata = os.environ.get("APPDATA")
     if appdata:
         cnf = Path(appdata) / "dmmgameplayer5" / "dmmgame.cnf"
@@ -200,6 +209,10 @@ def find_game_dir() -> Path | None:
                             return Path(path_str)
             except Exception:
                 pass
+
+    for d in DEFAULT_GAME_DIRS:
+        if (d / "gakumas.exe").is_file():
+            return d
     return None
 
 
@@ -207,6 +220,26 @@ def save_game_dir(game_dir: Path) -> None:
     try:
         (app_base_dir() / CONF_FILE_NAME).write_text(str(game_dir), encoding="utf-8")
     except Exception:
+        pass
+
+
+def load_saved_api_url() -> str:
+    """优先读取程序同目录 gkms-api-url.txt，其次回退环境变量 GKMS_BOX_API_BASE_URL。"""
+    conf = app_base_dir() / API_CONF_FILE_NAME
+    if conf.is_file():
+        try:
+            saved = conf.read_text("utf-8", errors="ignore").strip()
+            if saved:
+                return saved
+        except OSError:
+            pass
+    return os.environ.get("GKMS_BOX_API_BASE_URL", "").strip()
+
+
+def save_api_url(url: str) -> None:
+    try:
+        (app_base_dir() / API_CONF_FILE_NAME).write_text(url.strip(), encoding="utf-8")
+    except OSError:
         pass
 
 
@@ -218,6 +251,35 @@ def is_admin() -> bool:
         return bool(shell32.IsUserAnAdmin())
     except Exception:
         return False
+
+
+def ensure_admin(argv: list[str] | None = None) -> bool:
+    """未提权时触发 UAC 重新以管理员身份启动当前进程；返回 True 表示当前已是管理员可继续执行。"""
+    if is_admin():
+        return True
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    if getattr(sys, "frozen", False):
+        exe = sys.executable
+        params = " ".join(f'"{a}"' for a in raw_args)
+    else:
+        exe = sys.executable
+        script = str(Path(__file__).resolve())
+        params = " ".join(f'"{a}"' for a in [script, *raw_args])
+
+    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    shell32.ShellExecuteW.argtypes = [
+        wintypes.HWND,
+        wintypes.LPCWSTR,
+        wintypes.LPCWSTR,
+        wintypes.LPCWSTR,
+        wintypes.LPCWSTR,
+        ctypes.c_int,
+    ]
+    shell32.ShellExecuteW.restype = wintypes.HINSTANCE
+    rc = int(shell32.ShellExecuteW(None, "runas", exe, params, str(app_base_dir()), 1))
+    if rc <= 32:
+        raise RuntimeError(f"需要管理员权限才能运行（UAC 被拒绝或失败，错误码：{rc}）")
+    return False
 
 
 def list_gakumas_pids() -> list[int]:
@@ -266,7 +328,7 @@ def list_gakumas_pids() -> list[int]:
     return pids
 
 
-def kill_game(timeout_ms: int = 8000) -> int:
+def kill_game(timeout_ms: int = 10000) -> int:
     """结束所有 gakumas.exe 并等待退出以释放 DLL 锁。"""
     pids = list_gakumas_pids()
     if not pids:
@@ -296,33 +358,51 @@ def kill_game(timeout_ms: int = 8000) -> int:
         remain = max(0, int((deadline - time.monotonic()) * 1000))
         kernel32.WaitForSingleObject(h, remain)
         kernel32.CloseHandle(h)
+    for _ in range(12):
+        if not list_gakumas_pids():
+            break
+        time.sleep(0.25)
     if list_gakumas_pids():
         raise RuntimeError("游戏进程未能完全退出，请在任务管理器结束 gakumas.exe 后再试")
     return killed
 
 
-def _dmm_launch_info() -> tuple[str, str]:
+def _dmm_launch_info(game_dir: Path | None = None) -> tuple[str, str]:
     appdata = os.environ.get("APPDATA")
     if appdata:
         cnf = Path(appdata) / "dmmgameplayer5" / "dmmgame.cnf"
         if cnf.is_file():
             try:
                 cfg = json.loads(cnf.read_text("utf-8", errors="ignore"))
+                target_resolved = game_dir.resolve() if game_dir else None
+                fallback_pair: tuple[str, str] | None = None
                 for item in cfg.get("contents") or []:
-                    if item.get("productId") == "gakumas":
-                        gt = str(item.get("gameType") or "GCL").strip().upper()
-                        pid = str(item.get("productId") or "gakumas").strip()
-                        if re.fullmatch(r"[A-Z0-9_-]{1,32}", gt) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", pid):
-                            return gt, pid
+                    gt = str(item.get("gameType") or "GCL").strip().upper()
+                    pid = str(item.get("productId") or "").strip()
+                    if not (re.fullmatch(r"[A-Z0-9_-]{1,32}", gt) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", pid)):
+                        continue
+                    detail = item.get("detail") or {}
+                    p_str = detail.get("path")
+                    if target_resolved and p_str:
+                        try:
+                            if Path(p_str).resolve() == target_resolved:
+                                return gt, pid
+                        except OSError:
+                            pass
+                    if pid == "gakumas":
+                        fallback_pair = (gt, pid)
+                if fallback_pair:
+                    return fallback_pair
             except Exception:
                 pass
     return "GCL", "gakumas"
 
 
-def launch_game() -> None:
+def launch_game(game_dir: Path | None = None) -> None:
     """通过 DMM Game Player URI 启动《学园偶像大师》。"""
-    gt, pid = _dmm_launch_info()
-    uri = f"dmmgameplayer://play/{gt}/{pid}/cl/win"
+    gt, pid = _dmm_launch_info(game_dir)
+    channel = "main" if gt == "MAIN" else "cl"
+    uri = f"dmmgameplayer://play/{gt}/{pid}/{channel}/win"
     try:
         os.startfile(uri)  # type: ignore[attr-defined]
         return
@@ -339,7 +419,7 @@ def launch_game() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 临时 DLL 部署、备份与还原
+# 临时 DLL 部署、备份与还原（兼容原版 manifest.json 格式）
 # ---------------------------------------------------------------------------
 
 
@@ -358,13 +438,29 @@ def _write_manifest_atomic(manifest_path: Path, data: dict) -> None:
                 pass
 
 
+def _resolve_backup_file(backup_root: Path, rel: str, meta: dict | None) -> Path:
+    """兼容原版 manifest（meta['backup'] 字段）与旧版（直接使用 rel 路径）。"""
+    rel_clean = rel.replace("\\", "/")
+    bak_rel = (meta or {}).get("backup") if isinstance(meta, dict) else None
+    if isinstance(bak_rel, str) and bak_rel.strip():
+        cand = backup_root / bak_rel.strip().replace("\\", "/")
+        if cand.is_file():
+            return cand
+    return backup_root / rel_clean
+
+
 def plant_session_files(game_dir: Path) -> list[str]:
-    """将随包 game_env 组件临时部署到游戏目录，原文件备份进 .gkms_box_backup。"""
+    """将随包完整 game_env 组件临时部署到游戏目录，原文件备份进 .gkms_box_backup。"""
     backup_root = game_dir / BACKUP_DIR_NAME
     manifest_path = backup_root / MANIFEST_NAME
     backup_root.mkdir(parents=True, exist_ok=True)
 
-    manifest: dict = {"files": {}}
+    manifest: dict = {
+        "version": 1,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "files": {},
+    }
+    reused_backup = False
     if manifest_path.is_file():
         try:
             loaded = json.loads(manifest_path.read_text("utf-8"))
@@ -373,12 +469,18 @@ def plant_session_files(game_dir: Path) -> list[str]:
         if not isinstance(loaded, dict) or not isinstance(loaded.get("files"), dict):
             raise RuntimeError(f"备份清单格式异常：{manifest_path}，请先手动检查 {backup_root}。")
         manifest = loaded
+        reused_backup = True
 
-    notes: list[str] = []
+    notes: list[str] = ["续用已有备份" if reused_backup else "新建原始备份"]
+    # 关键代理 DLL 必须存在，其他辅助配置项若缺失则跳过
+    required_rels = {"winmm.dll", "winmm_real.dll", "xinput9_1_0.dll"}
+
     for rel in SESSION_REL_PATHS:
         src = find_bundled_resource(f"game_env/{rel}")
         if src is None or not src.is_file():
-            raise FileNotFoundError(f"缺少随包代理组件 game_env/{rel}，无法部署导出环境。")
+            if rel in required_rels:
+                raise FileNotFoundError(f"缺少随包代理组件 game_env/{rel}，无法部署导出环境。")
+            continue
         dst = game_dir / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
 
@@ -387,10 +489,10 @@ def plant_session_files(game_dir: Path) -> list[str]:
             if dst.exists():
                 bak_file.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(dst, bak_file)
-                manifest["files"][rel] = {"existed": True}
+                manifest["files"][rel] = {"existed": True, "backup": rel}
                 notes.append(f"{rel}=已备份")
             else:
-                manifest["files"][rel] = {"existed": False}
+                manifest["files"][rel] = {"existed": False, "backup": None}
                 notes.append(f"{rel}=新增临时文件")
             # 覆盖目标前即时原子落盘，防止中途异常丢失已登记的备份记录
             _write_manifest_atomic(manifest_path, manifest)
@@ -400,12 +502,7 @@ def plant_session_files(game_dir: Path) -> list[str]:
         _write_manifest_atomic(manifest_path, manifest)
 
     (game_dir / SENTINEL_NAME).write_text("session by GkmsBoxLocalExporter\n", encoding="utf-8")
-    old_winmm_marker = game_dir / WINMM_SENTINEL_NAME
-    if old_winmm_marker.exists():
-        try:
-            old_winmm_marker.unlink()
-        except OSError:
-            pass
+    (game_dir / WINMM_SENTINEL_NAME).write_text("session by GkmsBoxLocalExporter\n", encoding="utf-8")
     _write_manifest_atomic(manifest_path, manifest)
     return notes
 
@@ -441,7 +538,6 @@ def restore_session_files(game_dir: Path, errors: list[str] | None = None) -> bo
     try:
         manifest = json.loads(manifest_path.read_text("utf-8"))
     except Exception as exc:
-        # 清单损坏时绝不删除哨兵或备份目录，保留现场供人工核查
         _record_err(f"备份清单损坏无法解析 {manifest_path}：{exc}")
         return True
 
@@ -452,15 +548,16 @@ def restore_session_files(game_dir: Path, errors: list[str] | None = None) -> bo
     files_meta: dict = manifest["files"]
     remaining: dict = {}
     for rel, meta in files_meta.items():
-        dst = game_dir / rel
-        bak_file = backup_root / rel
+        rel_clean = str(rel).replace("\\", "/")
+        dst = game_dir / rel_clean
+        bak_file = _resolve_backup_file(backup_root, rel_clean, meta)
         existed = bool((meta or {}).get("existed"))
         try:
             if existed:
                 if not bak_file.is_file():
                     busy = True
                     remaining[rel] = meta
-                    _record_err(f"原文件备份缺失，无法安全还原 {rel}（期望备份路径：{bak_file}）")
+                    _record_err(f"原文件备份缺失，无法安全还原 {rel_clean}（期望备份路径：{bak_file}）")
                     continue
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(bak_file, dst)
@@ -469,17 +566,18 @@ def restore_session_files(game_dir: Path, errors: list[str] | None = None) -> bo
         except OSError as exc:
             busy = True
             remaining[rel] = meta
-            _record_err(f"还原 {rel} 失败（可能仍被游戏占用）：{exc}")
+            _record_err(f"还原 {rel_clean} 失败（可能仍被游戏占用）：{exc}")
 
     if remaining or busy:
         if remaining:
             try:
-                _write_manifest_atomic(manifest_path, {"files": remaining})
+                updated = dict(manifest)
+                updated["files"] = remaining
+                _write_manifest_atomic(manifest_path, updated)
             except OSError as exc:
                 _record_err(f"更新剩余备份清单失败：{exc}")
         return True
 
-    # 仅在所有条目全部成功还原（remaining 为空且 busy 为 False）后才清理备份目录与哨兵文件
     try:
         shutil.rmtree(backup_root)
     except OSError as exc:
@@ -497,8 +595,19 @@ def restore_session_files(game_dir: Path, errors: list[str] | None = None) -> bo
     return busy
 
 
+def has_pending_session_files(game_dir: Path | None) -> bool:
+    """检查游戏目录是否存在未还原的临时会话标记或备份清单。"""
+    if game_dir is None or not game_dir.is_dir():
+        return False
+    return (
+        (game_dir / BACKUP_DIR_NAME / MANIFEST_NAME).is_file()
+        or (game_dir / SENTINEL_NAME).exists()
+        or (game_dir / WINMM_SENTINEL_NAME).exists()
+    )
+
+
 # ---------------------------------------------------------------------------
-# 命名管道服务端（接收游戏发来的 JSON）
+# 命名管道服务端（常驻循环接收游戏 DLL 发来的多次 JSON 推送）
 # ---------------------------------------------------------------------------
 
 
@@ -535,19 +644,8 @@ def _pipe_security_attributes():
     return sa, sd, kernel32.LocalFree
 
 
-def listen_pipe_once(stop_event: threading.Event, on_payload, on_log) -> None:
-    """以 Overlapped 异步方式等待一次来自游戏 DLL 的命名管道连接并读取完整 JSON，支持立即取消。"""
-    ULONG_PTR = ctypes.c_uint64 if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_uint32
-
-    class OVERLAPPED(ctypes.Structure):
-        _fields_ = [
-            ("Internal", ULONG_PTR),
-            ("InternalHigh", ULONG_PTR),
-            ("Offset", wintypes.DWORD),
-            ("OffsetHigh", wintypes.DWORD),
-            ("hEvent", wintypes.HANDLE),
-        ]
-
+def _create_overlapped_pipe():
+    """创建支持异步取消的命名管道句柄与人工复位事件句柄。"""
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateNamedPipeW.argtypes = [
         wintypes.LPCWSTR,
@@ -562,10 +660,72 @@ def listen_pipe_once(stop_event: threading.Event, on_payload, on_log) -> None:
     kernel32.CreateNamedPipeW.restype = wintypes.HANDLE
     kernel32.CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
     kernel32.CreateEventW.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
+    PIPE_ACCESS_INBOUND = 0x00000001
+    FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000
+    FILE_FLAG_OVERLAPPED = 0x40000000
+    PIPE_TYPE_BYTE = 0x00000000
+    PIPE_REJECT_REMOTE_CLIENTS = 0x00000008
+    INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
+
+    sa, sd, local_free = _pipe_security_attributes()
+    pipe = INVALID_HANDLE_VALUE
+    try:
+        pipe = kernel32.CreateNamedPipeW(
+            PIPE_NAME,
+            PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
+            PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS,
+            1,
+            0,
+            1048576,
+            0,
+            ctypes.byref(sa),
+        )
+        if pipe in (None, 0, INVALID_HANDLE_VALUE):
+            raise ctypes.WinError(ctypes.get_last_error())
+        event = kernel32.CreateEventW(None, True, False, None)
+        if not event:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return pipe, event
+    except Exception:
+        if pipe not in (None, 0, INVALID_HANDLE_VALUE):
+            kernel32.CloseHandle(pipe)
+        raise
+    finally:
+        if sd.value:
+            local_free(sd)
+
+
+def serve_pipe_loop(
+    pipe,
+    event,
+    stop_event: threading.Event,
+    on_payload,
+    on_log,
+    *,
+    max_messages: int = 0,
+) -> None:
+    """常驻循环等待游戏 DLL 经命名管道发来 JSON；收到空包或单次推送后自动断开重听直至 stop_event 置位。"""
+    ULONG_PTR = ctypes.c_uint64 if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_uint32
+
+    class OVERLAPPED(ctypes.Structure):
+        _fields_ = [
+            ("Internal", ULONG_PTR),
+            ("InternalHigh", ULONG_PTR),
+            ("Offset", wintypes.DWORD),
+            ("OffsetHigh", wintypes.DWORD),
+            ("hEvent", wintypes.HANDLE),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.ResetEvent.argtypes = [wintypes.HANDLE]
     kernel32.ResetEvent.restype = wintypes.BOOL
     kernel32.ConnectNamedPipe.argtypes = [wintypes.HANDLE, ctypes.POINTER(OVERLAPPED)]
     kernel32.ConnectNamedPipe.restype = wintypes.BOOL
+    kernel32.DisconnectNamedPipe.argtypes = [wintypes.HANDLE]
+    kernel32.DisconnectNamedPipe.restype = wintypes.BOOL
     kernel32.ReadFile.argtypes = [
         wintypes.HANDLE,
         ctypes.c_void_p,
@@ -588,11 +748,6 @@ def listen_pipe_once(stop_event: threading.Event, on_payload, on_log) -> None:
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel32.CloseHandle.restype = wintypes.BOOL
 
-    PIPE_ACCESS_INBOUND = 0x00000001
-    FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000
-    FILE_FLAG_OVERLAPPED = 0x40000000
-    PIPE_TYPE_BYTE = 0x00000000
-    PIPE_REJECT_REMOTE_CLIENTS = 0x00000008
     INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
     ERROR_BROKEN_PIPE = 109
     ERROR_PIPE_CONNECTED = 535
@@ -602,40 +757,11 @@ def listen_pipe_once(stop_event: threading.Event, on_payload, on_log) -> None:
     WAIT_TIMEOUT = 0x00000102
     WAIT_FAILED = 0xFFFFFFFF
 
-    sa, sd, local_free = _pipe_security_attributes()
-    pipe = INVALID_HANDLE_VALUE
-    event = None
-    try:
-        pipe = kernel32.CreateNamedPipeW(
-            PIPE_NAME,
-            PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
-            PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS,
-            1,
-            0,
-            65536,
-            0,
-            ctypes.byref(sa),
-        )
-        if pipe in (None, 0, INVALID_HANDLE_VALUE):
-            raise ctypes.WinError(ctypes.get_last_error())
-        event = kernel32.CreateEventW(None, True, False, None)
-        if not event:
-            raise ctypes.WinError(ctypes.get_last_error())
-    except Exception:
-        if pipe not in (None, 0, INVALID_HANDLE_VALUE):
-            kernel32.CloseHandle(pipe)
-        raise
-    finally:
-        if sd.value:
-            local_free(sd)
-
     def _wait_overlapped(ov: OVERLAPPED) -> tuple[bool, int, int, bool]:
-        """轮询 OVERLAPPED 事件直至完成或 stop_event 触发；返回 (ok, transferred, err, stopped)。"""
         transferred = wintypes.DWORD(0)
         while True:
             if stop_event.is_set():
                 kernel32.CancelIoEx(pipe, ctypes.byref(ov))
-                # 等待异步 I/O 彻底收敛后再销毁栈上 OVERLAPPED 与缓冲区
                 kernel32.GetOverlappedResult(pipe, ctypes.byref(ov), ctypes.byref(transferred), True)
                 return False, 0, ERROR_OPERATION_ABORTED, True
             wait_res = kernel32.WaitForSingleObject(event, 150)
@@ -653,85 +779,108 @@ def listen_pipe_once(stop_event: threading.Event, on_payload, on_log) -> None:
                 kernel32.GetOverlappedResult(pipe, ctypes.byref(ov), ctypes.byref(transferred), True)
                 raise ctypes.WinError(werr)
 
+    buf = ctypes.create_string_buffer(65536)
+    handled = 0
     try:
-        on_log("命名管道已就绪，等待游戏启动并登录主页…")
-        kernel32.ResetEvent(event)
-        conn_ov = OVERLAPPED()
-        conn_ov.hEvent = event
-        connected = bool(kernel32.ConnectNamedPipe(pipe, ctypes.byref(conn_ov)))
-        if not connected:
-            err = ctypes.get_last_error()
-            if err == ERROR_PIPE_CONNECTED:
-                pass
-            elif err == ERROR_IO_PENDING:
-                ok_conn, _, cerr, stopped = _wait_overlapped(conn_ov)
-                if stopped:
-                    on_log("已停止等待游戏管道连接。")
-                    return
-                if not ok_conn:
-                    if stop_event.is_set() and cerr == ERROR_OPERATION_ABORTED:
-                        return
-                    raise ctypes.WinError(cerr)
-            else:
-                if stop_event.is_set():
-                    return
-                raise ctypes.WinError(err)
-
-        if stop_event.is_set():
-            return
-
-        chunks: list[bytes] = []
-        total = 0
-        buf = ctypes.create_string_buffer(65536)
-        while True:
-            if stop_event.is_set():
-                return
+        while not stop_event.is_set():
             kernel32.ResetEvent(event)
-            read_ov = OVERLAPPED()
-            read_ov.hEvent = event
-            bytes_read = wintypes.DWORD(0)
-            ok = bool(kernel32.ReadFile(pipe, buf, 65536, ctypes.byref(bytes_read), ctypes.byref(read_ov)))
-            if ok:
-                nread = int(bytes_read.value)
-            else:
-                rerr = ctypes.get_last_error()
-                if rerr == ERROR_IO_PENDING:
-                    ok_r, nread, gerr, stopped = _wait_overlapped(read_ov)
+            conn_ov = OVERLAPPED()
+            conn_ov.hEvent = event
+            connected = bool(kernel32.ConnectNamedPipe(pipe, ctypes.byref(conn_ov)))
+            if not connected:
+                err = ctypes.get_last_error()
+                if err == ERROR_PIPE_CONNECTED:
+                    pass
+                elif err == ERROR_IO_PENDING:
+                    ok_conn, _, cerr, stopped = _wait_overlapped(conn_ov)
                     if stopped:
-                        on_log("已停止读取游戏管道数据。")
-                        return
-                    if not ok_r:
-                        if gerr == ERROR_BROKEN_PIPE:
+                        break
+                    if not ok_conn:
+                        if stop_event.is_set() and cerr == ERROR_OPERATION_ABORTED:
                             break
-                        if stop_event.is_set() and gerr == ERROR_OPERATION_ABORTED:
-                            return
-                        raise ctypes.WinError(gerr)
-                elif rerr == ERROR_BROKEN_PIPE:
-                    break
-                elif stop_event.is_set() and rerr == ERROR_OPERATION_ABORTED:
-                    return
+                        on_log(f"等待游戏连接异常（错误码 {cerr}），将继续重听…")
+                        time.sleep(0.2)
+                        continue
                 else:
-                    raise ctypes.WinError(rerr)
+                    if stop_event.is_set():
+                        break
+                    on_log(f"命名管道连接异常（错误码 {err}），将继续重听…")
+                    time.sleep(0.2)
+                    continue
 
-            if nread <= 0:
-                break
-            total += nread
-            if total > MAX_PIPE_BYTES:
-                raise RuntimeError("游戏发来的 JSON 超过 4 MiB 限制")
-            chunks.append(buf.raw[:nread])
+            try:
+                chunks: list[bytes] = []
+                total = 0
+                too_large = False
+                while not stop_event.is_set():
+                    kernel32.ResetEvent(event)
+                    read_ov = OVERLAPPED()
+                    read_ov.hEvent = event
+                    bytes_read = wintypes.DWORD(0)
+                    ok = bool(kernel32.ReadFile(pipe, buf, 65536, ctypes.byref(bytes_read), ctypes.byref(read_ov)))
+                    if ok:
+                        nread = int(bytes_read.value)
+                    else:
+                        rerr = ctypes.get_last_error()
+                        if rerr == ERROR_IO_PENDING:
+                            ok_r, nread, gerr, stopped = _wait_overlapped(read_ov)
+                            if stopped:
+                                break
+                            if not ok_r:
+                                if gerr == ERROR_BROKEN_PIPE:
+                                    break
+                                if stop_event.is_set() and gerr == ERROR_OPERATION_ABORTED:
+                                    break
+                                on_log(f"读取游戏数据异常（错误码 {gerr}）")
+                                break
+                        elif rerr == ERROR_BROKEN_PIPE:
+                            break
+                        elif stop_event.is_set() and rerr == ERROR_OPERATION_ABORTED:
+                            break
+                        else:
+                            on_log(f"读取游戏数据失败（错误码 {rerr}）")
+                            break
 
-        raw_text = b"".join(chunks).decode("utf-8", errors="replace").strip()
-        if not raw_text:
-            raise RuntimeError("命名管道未收到任何数据")
-        payload = json.loads(raw_text)
-        if not isinstance(payload, dict):
-            raise RuntimeError("命名管道收到的 JSON 根节点必须是对象")
-        on_payload(payload)
+                    if nread <= 0:
+                        break
+                    total += nread
+                    if total > MAX_PIPE_BYTES:
+                        too_large = True
+                        on_log("游戏发来的 JSON 超过 4 MiB 限制，已丢弃。")
+                        break
+                    chunks.append(buf.raw[:nread])
+
+                if stop_event.is_set():
+                    break
+                if not too_large and chunks:
+                    raw_text = b"".join(chunks).decode("utf-8", errors="replace").strip()
+                    if raw_text:
+                        try:
+                            payload = json.loads(raw_text)
+                        except json.JSONDecodeError as exc:
+                            on_log(f"管道 JSON 解析失败：{exc}")
+                        else:
+                            if isinstance(payload, dict):
+                                on_payload(payload)
+                                handled += 1
+                                if max_messages > 0 and handled >= max_messages:
+                                    break
+                            else:
+                                on_log("收到非对象 JSON，已忽略。")
+            finally:
+                kernel32.DisconnectNamedPipe(pipe)
     finally:
         if event:
             kernel32.CloseHandle(event)
         if pipe not in (None, 0, INVALID_HANDLE_VALUE):
             kernel32.CloseHandle(pipe)
+
+
+def listen_pipe_once(stop_event: threading.Event, on_payload, on_log) -> None:
+    """兼容接口：等待一次命名管道推送并回调。"""
+    pipe, event = _create_overlapped_pipe()
+    on_log("命名管道已就绪，等待游戏启动并登录主页…")
+    serve_pipe_loop(pipe, event, stop_event, on_payload, on_log, max_messages=1)
 
 
 # ---------------------------------------------------------------------------
@@ -851,7 +1000,6 @@ class DisclaimerDialog(tk.Toplevel):
             fg="#6E6A66",
         ).pack(anchor="w", pady=(2, 0))
 
-        # 先自底向上锚定按钮与复选框，确保高 DPI 下永不被中部文本框挤出屏幕
         btn_row = tk.Frame(self, bg="#F7F6F4")
         btn_row.pack(side="bottom", fill="x", padx=pad, pady=(4, int(round(14 * self.scale))))
         tk.Button(
@@ -991,18 +1139,33 @@ def request_short_code(endpoint: str, support_code: str, cidol_code: str) -> str
     if not support_code and not cidol_code:
         raise ValueError("当前没有可上传的卡片。")
     body = json.dumps({"box": support_code, "cidol": cidol_code}).encode("utf-8")
-    request = Request(endpoint, data=body, method="POST", headers={
-        "Content-Type": "application/json", "Accept": "application/json",
-    })
+    request = Request(
+        endpoint,
+        data=body,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "gkms-box-local-exporter/1.1",
+        },
+    )
     try:
-        with build_opener(NoRedirect()).open(request, timeout=12) as response:
+        with build_opener(NoRedirect()).open(request, timeout=15) as response:
             raw = response.read(4097)
     except HTTPError as error:
         if error.code == 429:
             raise ValueError("生成短码过于频繁，请稍后再试。") from error
-        raise ValueError(f"短码服务返回 HTTP {error.code}，请核对服务地址和配置。") from error
+        detail = ""
+        try:
+            err_body = error.read(512).decode("utf-8", errors="ignore")
+            parsed_err = json.loads(err_body)
+            if isinstance(parsed_err, dict) and parsed_err.get("message"):
+                detail = f"（{parsed_err['message']}）"
+        except Exception:
+            pass
+        raise ValueError(f"短码服务返回 HTTP {error.code}{detail}，请核对服务地址和配置。") from error
     except (URLError, TimeoutError, http.client.HTTPException) as error:
-        raise ValueError("无法连接短码服务，请检查地址和网络后重试。") from error
+        raise ValueError(f"无法连接短码服务（{error}），请检查地址和网络后重试。") from error
 
     if len(raw) > 4096:
         raise ValueError("短码服务返回的内容过大。")
@@ -1022,7 +1185,7 @@ class ExporterApp(tk.Tk):
         super().__init__()
         self.scale = scale
         self.title(APP_TITLE)
-        w, h = scaled_geometry(self, 860, 720, scale)
+        w, h = scaled_geometry(self, 880, 740, scale)
         self.minsize(min(w, int(round(720 * scale))), min(h, int(round(580 * scale))))
         self.configure(bg="#F7F6F4")
 
@@ -1034,11 +1197,14 @@ class ExporterApp(tk.Tk):
                 pass
 
         self.stop_event = threading.Event()
+        self.pipe_ready = False
         self.last_payload: dict | None = None
         self.support_code = ""
         self.cidol_code = ""
+        self.short_code = ""
         self.short_busy = False
-        self.short_base_var = tk.StringVar(value=os.environ.get("GKMS_BOX_API_BASE_URL", ""))
+        self._last_uploaded_fp: tuple[str, str, str] | None = None
+        self.short_base_var = tk.StringVar(value=load_saved_api_url())
         self.short_command_var = tk.StringVar()
 
         detected = find_game_dir()
@@ -1050,8 +1216,11 @@ class ExporterApp(tk.Tk):
         self._build_ui()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
-        if detected and (detected / SENTINEL_NAME).exists():
-            self.log("检测到上次未还原的临时文件，正在检查还原…")
+        # 启动即建立常驻命名管道循环监听，避免错过游戏登录推送
+        self._start_pipe_server()
+
+        if has_pending_session_files(detected):
+            self.log("检测到上次未还原的临时会话文件，正在检查自动还原…")
             if not list_gakumas_pids():
                 restore_errors: list[str] = []
                 busy = restore_session_files(detected, errors=restore_errors)
@@ -1062,7 +1231,28 @@ class ExporterApp(tk.Tk):
                 else:
                     self.log("自动还原未完全完成，请检查备份目录后手动点击「停止并还原文件」。")
             else:
-                self.log("提示：游戏当前正在运行，请先退出游戏后再还原或重新导出。")
+                self.log("提示：游戏当前正在运行（上次临时代理可能仍在生效），退出游戏后可自动还原或直接进入主页等待抓取。")
+
+        self.log(f"就绪：admin={is_admin()}，游戏目录={detected or '未选择'}")
+
+    def _start_pipe_server(self) -> None:
+        try:
+            pipe, event = _create_overlapped_pipe()
+        except OSError as exc:
+            self.pipe_ready = False
+            self.btn_start.configure(state="disabled")
+            self.btn_manual.configure(state="disabled")
+            self.status_var.set("命名管道被占用（请关闭其他导出器）")
+            self.log(f"创建命名管道失败（可能已打开另一个导出器）：{exc}")
+            return
+
+        self.pipe_ready = True
+        self.log(f"常驻命名管道已就绪：{PIPE_NAME}（等待游戏进入主页自动推送）")
+        threading.Thread(
+            target=serve_pipe_loop,
+            args=(pipe, event, self.stop_event, lambda p: self.after(0, self._on_payload, p), self.log),
+            daemon=True,
+        ).start()
 
     def _build_ui(self) -> None:
         pad = 14
@@ -1077,13 +1267,12 @@ class ExporterApp(tk.Tk):
         ).pack(anchor="w")
         tk.Label(
             hdr,
-            text="本地导出卡片。点击生成短码时，将卡片代码发送到填写的服务。",
+            text="本地抓取精准 0~4 破长码；填好 Bot 短码服务地址后，游戏进入主页即自动生成并复制 9 位短码。",
             font=("Microsoft YaHei UI", 9),
             bg="#F7F6F4",
             fg="#6E6A66",
         ).pack(anchor="w", pady=(2, 0))
 
-        # 目录与操作区
         top_card = tk.Frame(self, bg="#FFFFFF", bd=1, relief="solid")
         top_card.pack(fill="x", padx=pad, pady=6)
 
@@ -1110,26 +1299,39 @@ class ExporterApp(tk.Tk):
             cursor="hand2",
         )
         self.btn_start.pack(side="left")
+        self.btn_manual = tk.Button(
+            row_btn,
+            text="手动就绪（仅放组件）",
+            command=self._manual_ready,
+            padx=10,
+            pady=4,
+        )
+        self.btn_manual.pack(side="left", padx=(8, 0))
         tk.Button(row_btn, text="停止并还原文件", command=self._restore_only, padx=10, pady=4).pack(side="left", padx=8)
         tk.Button(row_btn, text="保存 JSON", command=self._save_json, padx=10, pady=4).pack(side="left")
         tk.Label(row_btn, textvariable=self.status_var, font=("Microsoft YaHei UI", 9), bg="#FFFFFF", fg="#2F7A4E").pack(
             side="right"
         )
 
-        short_panel = tk.Frame(self, bg="#FFFFFF", padx=12, pady=8)
+        short_panel = tk.Frame(self, bg="#FFFFFF", bd=1, relief="solid", padx=12, pady=8)
         short_panel.pack(fill="x", padx=pad, pady=6)
-        tk.Label(short_panel, text="Bot 短码服务", bg="#FFFFFF").grid(row=0, column=0, sticky="w")
-        tk.Entry(short_panel, textvariable=self.short_base_var).grid(row=0, column=1, sticky="ew", padx=8)
+        tk.Label(short_panel, text="Bot 短码服务", bg="#FFFFFF", font=("Microsoft YaHei UI", 9, "bold")).grid(
+            row=0, column=0, sticky="w"
+        )
+        tk.Entry(short_panel, textvariable=self.short_base_var, font=("Consolas", 9)).grid(
+            row=0, column=1, sticky="ew", padx=8
+        )
         self.btn_short = tk.Button(short_panel, text="生成短码", command=self._generate_short_code, state="disabled")
         self.btn_short.grid(row=0, column=2, sticky="ew")
-        tk.Label(short_panel, text="QQ 绑定指令", bg="#FFFFFF").grid(row=1, column=0, sticky="w", pady=(5, 0))
-        tk.Entry(short_panel, textvariable=self.short_command_var, state="readonly").grid(
+        tk.Label(short_panel, text="QQ 绑定指令", bg="#FFFFFF", font=("Microsoft YaHei UI", 9, "bold")).grid(
+            row=1, column=0, sticky="w", pady=(5, 0)
+        )
+        tk.Entry(short_panel, textvariable=self.short_command_var, state="readonly", font=("Consolas", 10, "bold")).grid(
             row=1, column=1, sticky="ew", padx=8, pady=(5, 0)
         )
         tk.Button(short_panel, text="复制指令", command=self._copy_short_cmd).grid(row=1, column=2, sticky="ew", pady=(5, 0))
         short_panel.columnconfigure(1, weight=1)
 
-        # 支援卡结果区
         sup_card = tk.Frame(self, bg="#FFFFFF", bd=1, relief="solid")
         sup_card.pack(fill="x", padx=pad, pady=6)
         sup_hdr = tk.Frame(sup_card, bg="#FFFFFF")
@@ -1146,7 +1348,6 @@ class ExporterApp(tk.Tk):
         self.sup_text = tk.Text(sup_card, height=3, font=("Consolas", 9), wrap="char", bd=1, relief="sunken")
         self.sup_text.pack(fill="x", padx=12, pady=(0, 10))
 
-        # P 卡结果区
         cid_card = tk.Frame(self, bg="#FFFFFF", bd=1, relief="solid")
         cid_card.pack(fill="x", padx=pad, pady=6)
         cid_hdr = tk.Frame(cid_card, bg="#FFFFFF")
@@ -1163,7 +1364,6 @@ class ExporterApp(tk.Tk):
         self.cid_text = tk.Text(cid_card, height=3, font=("Consolas", 9), wrap="char", bd=1, relief="sunken")
         self.cid_text.pack(fill="x", padx=12, pady=(0, 10))
 
-        # 日志区
         log_card = tk.Frame(self, bg="#FFFFFF", bd=1, relief="solid")
         log_card.pack(fill="both", expand=True, padx=pad, pady=(6, 14))
         tk.Label(log_card, text="运行日志", font=("Microsoft YaHei UI", 9, "bold"), bg="#FFFFFF").pack(
@@ -1177,6 +1377,8 @@ class ExporterApp(tk.Tk):
         line = f"[{ts}] {msg}\n"
 
         def _append():
+            if not self.winfo_exists():
+                return
             self.log_box.configure(state="normal")
             self.log_box.insert("end", line)
             self.log_box.see("end")
@@ -1190,15 +1392,52 @@ class ExporterApp(tk.Tk):
             self.game_dir_var.set(chosen)
             save_game_dir(Path(chosen))
 
-    def _start_export(self) -> None:
+    def _validated_game_dir(self) -> Path | None:
         raw_dir = self.game_dir_var.get().strip()
         gdir = Path(raw_dir) if raw_dir else None
         if gdir is None or not (gdir / "gakumas.exe").is_file():
             messagebox.showerror("目录无效", "请选择包含 gakumas.exe 的游戏目录。")
-            return
+            return None
         save_game_dir(gdir)
-        self.stop_event.clear()
+        return gdir
+
+    def _manual_ready(self) -> None:
+        if not self.pipe_ready:
+            messagebox.showerror("管道未就绪", "命名管道被占用，请关闭其他正在运行的导出器后重启本软件。")
+            return
+        gdir = self._validated_game_dir()
+        if gdir is None:
+            return
+        api_raw = self.short_base_var.get().strip()
+        if api_raw:
+            save_api_url(api_raw)
+        self._last_uploaded_fp = None
+        if list_gakumas_pids():
+            self.status_var.set("游戏已在运行，正在等待主界面数据…")
+            self.log("手动就绪：检测到游戏已在运行（跳过文件替换），若已就位请直接进入游戏主页等待抓取。")
+            return
+        try:
+            notes = plant_session_files(gdir)
+        except Exception as exc:
+            self.log(f"手动就绪失败：{exc}")
+            messagebox.showerror("手动就绪失败", f"{exc}\n\n若游戏正在运行，请先退出游戏后再试。")
+            return
+        self.status_var.set("代理组件已就位，请从 DMM 启动游戏进入主页")
+        self.log("手动就绪完成：" + "，".join(notes))
+
+    def _start_export(self) -> None:
+        if not self.pipe_ready:
+            messagebox.showerror("管道未就绪", "命名管道被占用，请关闭其他正在运行的导出器后重启本软件。")
+            return
+        gdir = self._validated_game_dir()
+        if gdir is None:
+            return
+        api_raw = self.short_base_var.get().strip()
+        if api_raw:
+            save_api_url(api_raw)
+        self._last_uploaded_fp = None
         self.btn_start.configure(state="disabled")
+        self.btn_manual.configure(state="disabled")
         self.status_var.set("正在部署组件并启动游戏…")
         threading.Thread(target=self._worker_export, args=(gdir,), daemon=True).start()
 
@@ -1208,32 +1447,39 @@ class ExporterApp(tk.Tk):
             if killed:
                 self.log(f"已结束 {killed} 个运行中的游戏进程。")
             notes = plant_session_files(game_dir)
-            self.log("临时组件就位：" + (", ".join(notes) if notes else "已使用当前会话文件"))
-            launch_game()
-            self.log("已请求 DMM 启动游戏，请在游戏进入主页后自动抓取…")
-            listen_pipe_once(self.stop_event, lambda p: self.after(0, self._on_payload, p), self.log)
+            self.log("临时组件就位：" + ("，".join(notes) if notes else "已使用当前会话文件"))
+            launch_game(game_dir)
+            self.after(0, lambda: self.status_var.set("游戏已启动，等待登录进主页自动抓取…"))
+            self.log("已请求 DMM 启动游戏，常驻管道正在等待游戏进入主页推送数据…")
         except Exception as exc:
             self.log(f"错误：{exc}")
-            self.after(0, lambda: self.status_var.set("导出失败（请看日志）"))
-            self.after(0, lambda e=str(exc): messagebox.showerror("导出失败", e))
+            self.after(0, lambda: self.status_var.set("启动失败（可点「手动就绪」后从 DMM 启动）"))
+            self.after(0, lambda e=str(exc): messagebox.showerror("启动失败", e))
         finally:
             self.after(0, lambda: self.btn_start.configure(state="normal"))
+            self.after(0, lambda: self.btn_manual.configure(state="normal"))
 
     def _on_payload(self, payload: dict) -> None:
-        self.last_payload = payload
-        support_list = payload.get("support") or []
-        idol_list = payload.get("idol") or []
+        support_list = payload.get("support")
+        idol_list = payload.get("idol")
+        if not isinstance(support_list, list) or not isinstance(idol_list, list):
+            self.log("收到管道消息但缺少有效的 support / idol 列表，继续等待…")
+            return
+        if not support_list and not idol_list:
+            self.status_var.set("数据尚未加载完成，请进入游戏主页…")
+            self.log("收到空持有列表（游戏尚未登录进主页），常驻管道将继续等待下一条推送…")
+            return
 
+        self.last_payload = payload
         sup_b64, sup_cnt = make_support_code(support_list)
         cid_b64, cid_cnt = make_cidol_code(idol_list)
 
         self.support_code = sup_b64
         self.cidol_code = cid_b64
-        self.short_command_var.set("")
         self.btn_short.configure(state="normal" if (sup_b64 or cid_b64) and not self.short_busy else "disabled")
 
-        self.sup_info_var.set(f"支援卡代码（共 {sup_cnt} 张非 R 卡 · 可直接用于「绑定 <代码>」）")
-        self.cid_info_var.set(f"P 偶像代码（共 {cid_cnt} 张 · 可直接用于「绑定 <代码>」）")
+        self.sup_info_var.set(f"支援卡代码（共 {sup_cnt} 张非 R 卡 · 标准 0~4 破）")
+        self.cid_info_var.set(f"P 偶像代码（共 {cid_cnt} 张）")
 
         self.sup_text.delete("1.0", "end")
         self.sup_text.insert("1.0", sup_b64)
@@ -1242,6 +1488,37 @@ class ExporterApp(tk.Tk):
 
         self.status_var.set(f"抓取完成：S 卡 {sup_cnt} 张 / P 卡 {cid_cnt} 张")
         self.log(f"抓取成功：原始 support={len(support_list)}, idol={len(idol_list)}；有效 S={sup_cnt}, P={cid_cnt}")
+
+        # 若已填写合法的 Bot 短码服务地址，自动上传生成 9 位短码并复制到剪贴板
+        raw_api = self.short_base_var.get().strip()
+        if raw_api and (sup_b64 or cid_b64):
+            try:
+                endpoint = short_code_endpoint(raw_api)
+            except ValueError:
+                self.log("提示：Bot 短码服务地址格式无效，已跳过自动上传（仅生成本地长码）。")
+            else:
+                fp = (endpoint, sup_b64, cid_b64)
+                if fp != self._last_uploaded_fp and not self.short_busy:
+                    self._start_short_upload(endpoint, (sup_b64, cid_b64), auto=True)
+
+    def _start_short_upload(self, endpoint: str, snapshot: tuple[str, str], *, auto: bool) -> None:
+        save_api_url(self.short_base_var.get().strip())
+        self.short_busy = True
+        self.btn_short.configure(state="disabled")
+        self.short_command_var.set("上传中…")
+        self.status_var.set("正在自动生成 9 位短码…" if auto else "正在生成短码…")
+
+        def upload() -> None:
+            try:
+                code = request_short_code(endpoint, *snapshot)
+            except ValueError as exc:
+                self.after(0, self._finish_short_code, endpoint, snapshot, "", str(exc), auto)
+            except Exception as exc:
+                self.after(0, self._finish_short_code, endpoint, snapshot, "", f"生成短码时发生异常：{exc}", auto)
+            else:
+                self.after(0, self._finish_short_code, endpoint, snapshot, code, "", auto)
+
+        threading.Thread(target=upload, daemon=True).start()
 
     def _generate_short_code(self) -> None:
         if self.short_busy:
@@ -1257,39 +1534,40 @@ class ExporterApp(tk.Tk):
             "这个短码仅包含一种卡片。Bot 绑定短码时会清空缺少的另一种卡片记录。是否继续？",
         ):
             return
-        self.short_busy = True
-        self.btn_short.configure(state="disabled")
-        self.short_command_var.set("")
-        self.status_var.set("正在生成短码…")
+        self._start_short_upload(endpoint, snapshot, auto=False)
 
-        def upload() -> None:
-            try:
-                code = request_short_code(endpoint, *snapshot)
-            except ValueError as exc:
-                self.after(0, self._finish_short_code, snapshot, "", str(exc))
-            except Exception as exc:
-                self.after(0, self._finish_short_code, snapshot, "", f"生成短码时发生异常：{exc}")
-            else:
-                self.after(0, self._finish_short_code, snapshot, code, "")
-
-        threading.Thread(target=upload, daemon=True).start()
-
-    def _finish_short_code(self, snapshot: tuple[str, str], code: str, error: str) -> None:
+    def _finish_short_code(
+        self,
+        endpoint: str,
+        snapshot: tuple[str, str],
+        code: str,
+        error: str,
+        auto: bool,
+    ) -> None:
         self.short_busy = False
         current = (self.support_code, self.cidol_code)
         self.btn_short.configure(state="normal" if any(current) else "disabled")
         if current != snapshot:
             return
         if error:
-            self.status_var.set("生成短码失败")
-            messagebox.showerror("生成短码失败", error)
+            self.short_command_var.set("")
+            self.status_var.set("生成短码失败（可直接使用下方长码）")
+            self.log(f"生成短码失败：{error}")
+            if not auto:
+                messagebox.showerror("生成短码失败", error)
             return
-        self.short_command_var.set(f"绑定 {code}")
-        self.status_var.set("短码已生成")
+        self.short_code = code
+        self._last_uploaded_fp = (endpoint, snapshot[0], snapshot[1])
+        cmd = f"绑定 {code}"
+        self.short_command_var.set(cmd)
+        self.clipboard_clear()
+        self.clipboard_append(cmd)
+        self.status_var.set(f"短码 {code} 已生成并自动复制！")
+        self.log(f"短码生成成功：{cmd}（已复制到剪贴板，发给 QQ 机器人或在网页导入即可）")
 
     def _copy_short_cmd(self) -> None:
-        command = self.short_command_var.get()
-        if command:
+        command = self.short_command_var.get().strip()
+        if command and not command.startswith("上传中"):
             self.clipboard_clear()
             self.clipboard_append(command)
             self.status_var.set("已复制短码绑定指令")
@@ -1332,7 +1610,6 @@ class ExporterApp(tk.Tk):
             self.log(f"已保存 JSON 到：{dst}")
 
     def _restore_only(self) -> None:
-        self.stop_event.set()
         raw_dir = self.game_dir_var.get().strip()
         if not raw_dir:
             return
@@ -1369,8 +1646,13 @@ class ExporterApp(tk.Tk):
         raw_dir = self.game_dir_var.get().strip()
         if raw_dir:
             gdir = Path(raw_dir)
-            if gdir.is_dir() and (gdir / BACKUP_DIR_NAME).exists():
-                if not list_gakumas_pids():
+            if has_pending_session_files(gdir):
+                if list_gakumas_pids():
+                    messagebox.showinfo(
+                        "提示：尚未还原临时文件",
+                        "检测到游戏仍在运行，临时替换的 DLL 尚被占用。\n请在退出游戏后再次打开本导出器（会自动把原文件无损还原）。",
+                    )
+                else:
                     restore_session_files(gdir)
         self.destroy()
 
@@ -1380,7 +1662,7 @@ def run_selftest() -> int:
         {"supportCardId": "s_card-3-0100", "levelLimitRank": "SupportCardLevelLimitRank_1"},
         {"supportCardId": "s_card-1-0000", "levelLimitRank": "SupportCardLevelLimitRank_4"},
         {"supportCardId": "s_card-2-0071", "levelLimitRank": "SupportCardLevelLimitRank_2"},
-        {"supportCardId": "s_card-3-0001"},  # 缺失默认为 0 破
+        {"supportCardId": "s_card-3-0001"},
     ]
     sup_b64, sup_cnt = make_support_code(sup_sample)
     sup_raw = base64.b64decode(sup_b64).decode("ascii")
@@ -1403,12 +1685,23 @@ def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     if "--selftest" in args:
         return run_selftest()
+    if "--no-uac" not in args:
+        try:
+            if not ensure_admin(args):
+                return 0
+        except RuntimeError as exc:
+            root = tk.Tk()
+            root.withdraw()
+            messagebox.showerror("权限不足", str(exc))
+            root.destroy()
+            return 1
     scale = enable_dpi_awareness()
     app = ExporterApp(scale=scale)
     app.withdraw()
     dlg = DisclaimerDialog(app, scale=scale)
     app.wait_window(dlg)
     if not dlg.accepted:
+        app.stop_event.set()
         app.destroy()
         return 0
     app.deiconify()
