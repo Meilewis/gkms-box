@@ -287,6 +287,83 @@ console.log('CROSS_CHECK_OK');
             exp._TRACKED_GAME_DIRS[:] = [d for d in exp._TRACKED_GAME_DIRS if d != tmp_dir]
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
+    def test_auto_find_game_dir_dmm_process_and_disk_scan(self) -> None:
+        from unittest.mock import patch
+
+        tmp_root = Path(tempfile.mkdtemp(prefix="gkms_autofind_"))
+        try:
+            # 1. DMM 配置直读（contents.detail.path 与 defaultInstallDir\gakumas 双兜底）
+            dmm_game = tmp_root / "DMMRoot" / "gakumas"
+            dmm_game.mkdir(parents=True)
+            (dmm_game / "gakumas.exe").write_bytes(b"MZ")
+
+            cnf1 = tmp_root / "dmm1.cnf"
+            cnf1.write_text(
+                json.dumps(
+                    {
+                        "defaultInstallDir": str(tmp_root / "Other"),
+                        "contents": [{"productId": "gakumas", "detail": {"path": str(dmm_game)}}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(exp.find_game_dir_from_dmm_cnf([cnf1]), dmm_game)
+
+            cnf2 = tmp_root / "dmm2.cnf"
+            cnf2.write_text(
+                json.dumps({"defaultInstallDir": str(tmp_root / "DMMRoot"), "contents": []}),
+                encoding="utf-8",
+            )
+            self.assertEqual(exp.find_game_dir_from_dmm_cnf([cnf2]), dmm_game)
+
+            # 2. 运行中游戏进程反查优先命中
+            proc_game = tmp_root / "RunningGame"
+            proc_game.mkdir(parents=True)
+            (proc_game / "gakumas.exe").write_bytes(b"MZ")
+            with patch.object(exp, "list_gakumas_pids", return_value=[4242]), patch.object(
+                exp, "_get_process_image_path", return_value=proc_game / "gakumas.exe"
+            ):
+                self.assertEqual(exp.find_running_game_dir(), proc_game)
+
+            # 3. 磁盘浅层扫描：跳过系统/隐藏目录，命中 3 层嵌套游戏目录与 Program Files/DMMGames
+            fake_drive = tmp_root / "FakeDrive"
+            (fake_drive / "Windows" / "gakumas").mkdir(parents=True)
+            (fake_drive / "Windows" / "gakumas" / "gakumas.exe").write_bytes(b"MZ")
+            (fake_drive / ".hidden" / "gakumas").mkdir(parents=True)
+            (fake_drive / ".hidden" / "gakumas" / "gakumas.exe").write_bytes(b"MZ")
+            (fake_drive / "Program Files" / "SomeOtherApp").mkdir(parents=True)
+            (fake_drive / "Program Files" / "SomeOtherApp" / "gakumas.exe").write_bytes(b"MZ")
+            self.assertIsNone(exp.scan_drives_for_game_dir([fake_drive], max_depth=3, timeout_seconds=1.5))
+
+            nested_game = fake_drive / "MyGames" / "DMM" / "gakumas"
+            nested_game.mkdir(parents=True)
+            (nested_game / "gakumas.exe").write_bytes(b"MZ")
+            self.assertEqual(
+                exp.scan_drives_for_game_dir([fake_drive], max_depth=3, timeout_seconds=1.5),
+                nested_game,
+            )
+
+            # 4. ignore_saved=True 时忽略旧配置，按最新探测结果返回
+            saved_dir = tmp_root / "OldSaved"
+            saved_dir.mkdir(parents=True)
+            (saved_dir / "gakumas.exe").write_bytes(b"MZ")
+            conf_home = tmp_root / "AppHome"
+            conf_home.mkdir(parents=True)
+            (conf_home / exp.CONF_FILE_NAME).write_text(str(saved_dir), encoding="utf-8")
+
+            with patch.object(exp, "app_base_dir", return_value=conf_home), patch.object(
+                exp, "find_running_game_dir", return_value=proc_game
+            ):
+                p_saved, src_saved = exp.find_game_dir_with_source(allow_disk_scan=False, ignore_saved=False)
+                self.assertEqual(p_saved, saved_dir)
+                self.assertIn("保存", src_saved)
+
+                p_fresh, src_fresh = exp.find_game_dir_with_source(allow_disk_scan=False, ignore_saved=True)
+                self.assertEqual(p_fresh, proc_game)
+                self.assertIn("进程", src_fresh)
+        finally:
+            shutil.rmtree(tmp_root, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

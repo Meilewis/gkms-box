@@ -42,7 +42,7 @@ DISCLAIMER_TEXT = """【一、使用风险与免责声明】
 3. 使用本软件产生的一切后果与风险均由使用者本人自行承担。导出前会自动将游戏目录原有文件备份至 `.gkms_box_backup`；关闭本软件时会强制自动结束正在运行的游戏并立即还原所有游戏目录原文件（无需手动操作），以确保不会残留临时文件。
 
 【二、使用方法】
-1. 软件启动时会自动请求管理员权限，并自动探测含 gakumas.exe 的游戏目录（未识别时可手动点击「浏览…」选择）。
+1. 软件启动时会自动请求管理员权限，并自动探测含 gakumas.exe 的游戏目录（支持从运行中游戏进程、DMM 配置与本地磁盘自动查找；也可随时点击「自动搜索」重搜或「浏览…」手动选择）。
 2. 如需直接出 9 位短码，请在「Bot 短码服务」填入你的网页地址（例如 https://box.example.com，会自动保存记住）；留空则纯本地离线出长码。
 3. 点击「开始导出（重启游戏并抓取）」，等待 DMM Game Player 拉起游戏并登录进入游戏主界面，软件会自动接收持有数据并生成适配 gkms-box / Koishi 机器人的绑定码。若 DMM 自动拉起失败，可先点「手动就绪」再自行从 DMM 启动游戏。
 4. 导出完成并复制代码后，直接关闭本软件（或点击「停止并还原文件」），软件将自动关闭游戏并强制还原游戏目录原状。
@@ -68,8 +68,38 @@ RANK_SUFFIX_RE = re.compile(r"_(\d+)$")
 DEFAULT_GAME_DIRS = (
     Path(r"D:\gakumas"),
     Path(r"D:\Games\gakumas"),
+    Path(r"D:\DMM\gakumas"),
+    Path(r"E:\gakumas"),
+    Path(r"E:\Games\gakumas"),
+    Path(r"E:\DMM\gakumas"),
+    Path(r"F:\gakumas"),
+    Path(r"F:\Games\gakumas"),
     Path(r"C:\Games\gakumas"),
     Path(r"C:\Program Files\DMMGames\gakumas"),
+)
+
+SKIP_SCAN_DIR_NAMES = frozenset(
+    {
+        "$recycle.bin",
+        "$windows.~bt",
+        "$windows.~ws",
+        "system volume information",
+        "windows",
+        "programdata",
+        "recovery",
+        "perflogs",
+        "msocache",
+        "config.msi",
+        "users",
+        "intel",
+        "amd",
+        "nvidia",
+        "appdata",
+        "node_modules",
+        ".git",
+        "__pycache__",
+        "windowsapps",
+    }
 )
 
 DMM_PLAYER_CANDIDATES = (
@@ -193,33 +223,264 @@ def _clean_user_text(raw: str) -> str:
     return str(raw or "").strip().strip("\ufeff\u200b\u200c\u200d")
 
 
-def find_game_dir() -> Path | None:
-    """自动探测游戏安装目录（优先读取上次保存的配置，其次 DMM 配置与常见路径）。"""
-    conf_file = app_base_dir() / CONF_FILE_NAME
-    if conf_file.is_file():
-        saved = _clean_user_text(conf_file.read_text("utf-8-sig", errors="ignore"))
-        if saved and (Path(saved) / "gakumas.exe").is_file():
-            return Path(saved)
+def _is_valid_game_dir(path: Path | str | None) -> bool:
+    """检查目录中是否存在 gakumas.exe（吞掉坏盘/脱机盘等 OSError）。"""
+    if not path:
+        return False
+    try:
+        return (Path(path) / "gakumas.exe").is_file()
+    except OSError:
+        return False
+
+
+def _get_process_image_path(pid: int) -> Path | None:
+    """查询指定 PID 的可执行文件完整路径。"""
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.LPWSTR,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
+    h = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+    if not h:
+        return None
+    try:
+        buf_len = wintypes.DWORD(1024)
+        buf = ctypes.create_unicode_buffer(buf_len.value)
+        if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(buf_len)):
+            raw = buf.value.strip()
+            if raw:
+                return Path(raw)
+    except Exception:
+        return None
+    finally:
+        kernel32.CloseHandle(h)
+    return None
+
+
+def find_running_game_dir() -> Path | None:
+    """若 gakumas.exe 正在运行，直接通过进程路径定位游戏目录。"""
+    for pid in list_gakumas_pids():
+        exe_path = _get_process_image_path(pid)
+        if exe_path is not None and _is_valid_game_dir(exe_path.parent):
+            return exe_path.parent
+    return None
+
+
+def _iter_dmm_cnf_paths() -> list[Path]:
+    """收集当前用户及本机其他 Windows 用户的 dmmgame.cnf（兼容 UAC 切换管理员账户的场景）。"""
+    found: list[Path] = []
+    seen: set[str] = set()
+
+    def _add(cand: Path) -> None:
+        try:
+            if not cand.is_file():
+                return
+            key = str(cand.resolve()).lower()
+        except OSError:
+            return
+        if key not in seen:
+            seen.add(key)
+            found.append(cand)
 
     appdata = os.environ.get("APPDATA")
     if appdata:
-        cnf = Path(appdata) / "dmmgameplayer5" / "dmmgame.cnf"
-        if cnf.is_file():
-            try:
-                cfg = json.loads(cnf.read_text("utf-8", errors="ignore"))
-                for item in cfg.get("contents") or []:
-                    if item.get("productId") == "gakumas":
-                        detail = item.get("detail") or {}
-                        path_str = detail.get("path")
-                        if path_str and (Path(path_str) / "gakumas.exe").is_file():
-                            return Path(path_str)
-            except Exception:
-                pass
+        _add(Path(appdata) / "dmmgameplayer5" / "dmmgame.cnf")
+
+    sys_drive = os.environ.get("SystemDrive", "C:")
+    users_root = Path(f"{sys_drive}\\Users")
+    extra: list[tuple[float, Path]] = []
+    try:
+        if users_root.is_dir():
+            for entry in os.scandir(users_root):
+                if not entry.is_dir():
+                    continue
+                if entry.name.lower() in ("public", "default", "default user", "all users"):
+                    continue
+                cand = Path(entry.path) / "AppData" / "Roaming" / "dmmgameplayer5" / "dmmgame.cnf"
+                try:
+                    if cand.is_file():
+                        extra.append((cand.stat().st_mtime, cand))
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    for _, cand in sorted(extra, key=lambda item: item[0], reverse=True):
+        _add(cand)
+    return found
+
+
+def find_game_dir_from_dmm_cnf(cnf_paths: list[Path] | None = None) -> Path | None:
+    """解析 DMM Game Player 配置文件中的 gakumas 安装路径与默认安装目录。"""
+    paths = _iter_dmm_cnf_paths() if cnf_paths is None else cnf_paths
+    for cnf in paths:
+        try:
+            cfg = json.loads(cnf.read_text("utf-8-sig", errors="ignore"))
+        except Exception:
+            continue
+        if not isinstance(cfg, dict):
+            continue
+        fallback_paths: list[Path] = []
+        for item in cfg.get("contents") or []:
+            if not isinstance(item, dict):
+                continue
+            pid = str(item.get("productId") or "").strip().lower()
+            detail = item.get("detail") or {}
+            path_str = detail.get("path") if isinstance(detail, dict) else None
+            if not path_str:
+                continue
+            if pid == "gakumas" and _is_valid_game_dir(path_str):
+                return Path(path_str)
+            fallback_paths.append(Path(path_str))
+        for cand in fallback_paths:
+            if _is_valid_game_dir(cand):
+                return cand
+        default_dir = cfg.get("defaultInstallDir")
+        if isinstance(default_dir, str) and default_dir.strip():
+            cand = Path(default_dir.strip()) / "gakumas"
+            if _is_valid_game_dir(cand):
+                return cand
+    return None
+
+
+def _list_local_drive_roots() -> list[Path]:
+    """枚举本地固定磁盘与可移动磁盘根路径（跳过光驱与慢速网络映射盘）。"""
+    DRIVE_REMOVABLE = 2
+    DRIVE_FIXED = 3
+    roots: list[Path] = []
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.GetLogicalDrives.argtypes = []
+        kernel32.GetLogicalDrives.restype = wintypes.DWORD
+        kernel32.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
+        kernel32.GetDriveTypeW.restype = wintypes.UINT
+        mask = int(kernel32.GetLogicalDrives())
+        for idx in range(26):
+            if not (mask & (1 << idx)):
+                continue
+            letter = chr(ord("A") + idx)
+            root_str = f"{letter}:\\"
+            dtype = int(kernel32.GetDriveTypeW(root_str))
+            if dtype in (DRIVE_FIXED, DRIVE_REMOVABLE):
+                roots.append(Path(root_str))
+    except Exception:
+        for letter in ("C", "D", "E", "F", "G"):
+            p = Path(f"{letter}:\\")
+            if p.exists():
+                roots.append(p)
+    # 优先扫描非系统盘（多数游戏安装在 D/E/F 盘），再扫 C 盘
+    sys_drive = os.environ.get("SystemDrive", "C:").upper()
+    roots.sort(key=lambda p: (str(p).upper().startswith(sys_drive), str(p).upper()))
+    return roots
+
+
+def scan_drives_for_game_dir(
+    roots: list[Path] | None = None,
+    *,
+    max_depth: int = 3,
+    timeout_seconds: float = 3.0,
+) -> Path | None:
+    """在本地磁盘 1~max_depth 层目录内极速浅扫 gakumas.exe，跳过系统大目录并带超时保护。"""
+    scan_roots = _list_local_drive_roots() if roots is None else list(roots)
+    deadline = time.monotonic() + max(0.2, float(timeout_seconds))
+    queue: list[tuple[Path, int]] = [(r, 0) for r in scan_roots]
+    head = 0
+    while head < len(queue):
+        if time.monotonic() > deadline:
+            break
+        cur, depth = queue[head]
+        head += 1
+        if _is_valid_game_dir(cur):
+            return cur
+        if depth >= max_depth:
+            continue
+        cur_name_lower = cur.name.lower()
+        is_prog_files = cur_name_lower in ("program files", "program files (x86)")
+        try:
+            with os.scandir(cur) as it:
+                sub_dirs: list[Path] = []
+                for entry in it:
+                    if time.monotonic() > deadline:
+                        return None
+                    try:
+                        if not entry.is_dir(follow_symlinks=False):
+                            continue
+                    except OSError:
+                        continue
+                    name_l = entry.name.lower()
+                    if name_l in SKIP_SCAN_DIR_NAMES or name_l.startswith("."):
+                        continue
+                    if is_prog_files and not any(k in name_l for k in ("dmm", "gaku", "gkms", "imas")):
+                        continue
+                    sub_path = Path(entry.path)
+                    # 目录名命中常见游戏名时优先检查
+                    if name_l == "gakumas" and _is_valid_game_dir(sub_path):
+                        return sub_path
+                    sub_dirs.append(sub_path)
+                sub_dirs.sort(
+                    key=lambda p: (
+                        0 if any(k in p.name.lower() for k in ("gaku", "gkms", "imas", "dmm", "game")) else 1,
+                        p.name.lower(),
+                    )
+                )
+                for sub_path in sub_dirs:
+                    queue.append((sub_path, depth + 1))
+        except OSError:
+            continue
+    return None
+
+
+def find_game_dir_with_source(
+    *,
+    allow_disk_scan: bool = True,
+    ignore_saved: bool = False,
+    scan_timeout: float = 2.5,
+) -> tuple[Path | None, str]:
+    """多级自动探测游戏目录，返回 (Path | None, 命中来源说明)。"""
+    if not ignore_saved:
+        conf_file = app_base_dir() / CONF_FILE_NAME
+        if conf_file.is_file():
+            saved = _clean_user_text(conf_file.read_text("utf-8-sig", errors="ignore"))
+            if _is_valid_game_dir(saved):
+                return Path(saved), "上次保存的配置"
+
+    running_dir = find_running_game_dir()
+    if running_dir is not None:
+        return running_dir, "正在运行的游戏进程"
+
+    dmm_dir = find_game_dir_from_dmm_cnf()
+    if dmm_dir is not None:
+        return dmm_dir, "DMM 配置文件"
+
+    base = app_base_dir()
+    for cand in (base, base / "gakumas", base.parent, base.parent / "gakumas"):
+        if _is_valid_game_dir(cand):
+            return cand, "导出器所在目录附近"
 
     for d in DEFAULT_GAME_DIRS:
-        if (d / "gakumas.exe").is_file():
-            return d
-    return None
+        if _is_valid_game_dir(d):
+            return d, "常见安装路径"
+
+    if allow_disk_scan:
+        scanned = scan_drives_for_game_dir(max_depth=3, timeout_seconds=scan_timeout)
+        if scanned is not None:
+            return scanned, "本地磁盘自动扫描"
+
+    return None, ""
+
+
+def find_game_dir(*, allow_disk_scan: bool = True, ignore_saved: bool = False) -> Path | None:
+    """自动探测游戏安装目录（记忆配置 → 运行进程 → 全用户 DMM 配置 → 邻近/常见路径 → 磁盘浅扫）。"""
+    path, _ = find_game_dir_with_source(allow_disk_scan=allow_disk_scan, ignore_saved=ignore_saved)
+    return path
 
 
 def save_game_dir(game_dir: Path) -> None:
@@ -389,34 +650,34 @@ def kill_game(timeout_ms: int = 10000) -> int:
 
 
 def _dmm_launch_info(game_dir: Path | None = None) -> tuple[str, str]:
-    appdata = os.environ.get("APPDATA")
-    if appdata:
-        cnf = Path(appdata) / "dmmgameplayer5" / "dmmgame.cnf"
-        if cnf.is_file():
-            try:
-                cfg = json.loads(cnf.read_text("utf-8", errors="ignore"))
-                target_resolved = game_dir.resolve() if game_dir else None
-                fallback_pair: tuple[str, str] | None = None
-                for item in cfg.get("contents") or []:
-                    gt = str(item.get("gameType") or "GCL").strip().upper()
-                    pid = str(item.get("productId") or "").strip()
-                    if not (re.fullmatch(r"[A-Z0-9_-]{1,32}", gt) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", pid)):
-                        continue
-                    detail = item.get("detail") or {}
-                    p_str = detail.get("path")
-                    if target_resolved and p_str:
-                        try:
-                            if Path(p_str).resolve() == target_resolved:
-                                return gt, pid
-                        except OSError:
-                            pass
-                    if pid == "gakumas":
-                        fallback_pair = (gt, pid)
-                if fallback_pair:
-                    return fallback_pair
-            except Exception:
-                pass
-    return "GCL", "gakumas"
+    target_resolved = None
+    if game_dir:
+        try:
+            target_resolved = game_dir.resolve()
+        except OSError:
+            target_resolved = None
+    fallback_pair: tuple[str, str] | None = None
+    for cnf in _iter_dmm_cnf_paths():
+        try:
+            cfg = json.loads(cnf.read_text("utf-8-sig", errors="ignore"))
+            for item in cfg.get("contents") or []:
+                gt = str(item.get("gameType") or "GCL").strip().upper()
+                pid = str(item.get("productId") or "").strip()
+                if not (re.fullmatch(r"[A-Z0-9_-]{1,32}", gt) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", pid)):
+                    continue
+                detail = item.get("detail") or {}
+                p_str = detail.get("path") if isinstance(detail, dict) else None
+                if target_resolved and p_str:
+                    try:
+                        if Path(p_str).resolve() == target_resolved:
+                            return gt, pid
+                    except OSError:
+                        pass
+                if pid == "gakumas" and fallback_pair is None:
+                    fallback_pair = (gt, pid)
+        except Exception:
+            continue
+    return fallback_pair or ("GCL", "gakumas")
 
 
 def launch_game(game_dir: Path | None = None) -> None:
@@ -1338,8 +1599,9 @@ class ExporterApp(tk.Tk):
         self._last_uploaded_fp: tuple[str, str, str] | None = None
         self.short_base_var = tk.StringVar(value=load_saved_api_url())
         self.short_command_var = tk.StringVar()
+        self._auto_searching = False
 
-        detected = find_game_dir()
+        detected, detected_src = find_game_dir_with_source(allow_disk_scan=False)
         if detected is not None:
             register_tracked_game_dir(detected)
         self.game_dir_var = tk.StringVar(value=str(detected) if detected else "")
@@ -1353,21 +1615,28 @@ class ExporterApp(tk.Tk):
         # 启动即建立常驻命名管道循环监听，避免错过游戏登录推送
         self._start_pipe_server()
 
-        if has_pending_session_files(detected):
-            self.log("检测到上次未还原的临时会话文件，正在检查自动还原…")
-            if not list_gakumas_pids():
-                restore_errors: list[str] = []
-                busy = restore_session_files(detected, errors=restore_errors)
-                for err_msg in restore_errors:
-                    self.log(f"自动还原异常：{err_msg}")
-                if not busy:
-                    self.log("已自动还原游戏目录原有文件。")
-                else:
-                    self.log("自动还原未完全完成，请检查备份目录后手动点击「停止并还原文件」。")
-            else:
-                self.log("提示：游戏当前正在运行（上次临时代理可能仍在生效），退出游戏后可自动还原或直接进入主页等待抓取。")
+        if detected is not None:
+            self._check_startup_pending_restore(detected)
+            self.log(f"就绪：admin={is_admin()}，游戏目录={detected}（来源：{detected_src}）")
+        else:
+            self.log(f"就绪：admin={is_admin()}，快速探测未找到游戏目录，正在后台自动扫描本地磁盘…")
+            self._auto_search_dir(silent=True)
 
-        self.log(f"就绪：admin={is_admin()}，游戏目录={detected or '未选择'}")
+    def _check_startup_pending_restore(self, game_dir: Path | None) -> None:
+        if not has_pending_session_files(game_dir):
+            return
+        self.log("检测到上次未还原的临时会话文件，正在检查自动还原…")
+        if not list_gakumas_pids():
+            restore_errors: list[str] = []
+            busy = restore_session_files(game_dir, errors=restore_errors)
+            for err_msg in restore_errors:
+                self.log(f"自动还原异常：{err_msg}")
+            if not busy:
+                self.log("已自动还原游戏目录原有文件。")
+            else:
+                self.log("自动还原未完全完成，请检查备份目录后手动点击「停止并还原文件」。")
+        else:
+            self.log("提示：游戏当前正在运行（上次临时代理可能仍在生效），退出游戏后可自动还原或直接进入主页等待抓取。")
 
     def _start_pipe_server(self) -> None:
         try:
@@ -1416,6 +1685,8 @@ class ExporterApp(tk.Tk):
         tk.Entry(row_dir, textvariable=self.game_dir_var, font=("Consolas", 9)).pack(
             side="left", fill="x", expand=True, padx=6
         )
+        self.btn_auto_find = tk.Button(row_dir, text="自动搜索", command=self._auto_search_dir, width=9)
+        self.btn_auto_find.pack(side="left", padx=(0, 6))
         tk.Button(row_dir, text="浏览…", command=self._browse_dir, width=8).pack(side="left")
 
         row_btn = tk.Frame(top_card, bg="#FFFFFF")
@@ -1523,8 +1794,58 @@ class ExporterApp(tk.Tk):
     def _browse_dir(self) -> None:
         chosen = filedialog.askdirectory(title="选择包含 gakumas.exe 的游戏目录")
         if chosen:
+            chosen_path = Path(chosen)
             self.game_dir_var.set(chosen)
-            save_game_dir(Path(chosen))
+            save_game_dir(chosen_path)
+            register_tracked_game_dir(chosen_path)
+
+    def _auto_search_dir(self, *, silent: bool = False) -> None:
+        if self._auto_searching or self._closing:
+            return
+        self._auto_searching = True
+        if hasattr(self, "btn_auto_find"):
+            self.btn_auto_find.configure(state="disabled", text="搜索中…")
+        if not silent:
+            self.status_var.set("正在自动搜索游戏目录…")
+            self.log("开始自动搜索游戏目录（进程 → DMM 配置 → 本地磁盘）…")
+
+        def worker() -> None:
+            found, src = find_game_dir_with_source(
+                allow_disk_scan=True,
+                ignore_saved=not silent,
+                scan_timeout=4.0 if not silent else 2.0,
+            )
+            self.after(0, self._finish_auto_search_dir, found, src, silent)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _finish_auto_search_dir(self, found: Path | None, src: str, silent: bool) -> None:
+        self._auto_searching = False
+        if not self.winfo_exists():
+            return
+        if hasattr(self, "btn_auto_find"):
+            self.btn_auto_find.configure(state="normal", text="自动搜索")
+        if found is not None:
+            # 静默后台扫描结束时，若用户已经手动填好了有效路径则不覆盖用户输入
+            if silent and _is_valid_game_dir(self.game_dir_var.get().strip()):
+                return
+            self.game_dir_var.set(str(found))
+            save_game_dir(found)
+            register_tracked_game_dir(found)
+            self._check_startup_pending_restore(found)
+            self.status_var.set(f"已自动找到游戏目录（{src}）")
+            self.log(f"自动搜索命中：{found}（来源：{src}）")
+            return
+        if silent:
+            self.log("后台磁盘扫描未找到 gakumas.exe，请点击「自动搜索」重试或「浏览…」手动选择。")
+        else:
+            self.status_var.set("未自动找到游戏目录，请手动选择")
+            self.log("自动搜索未找到 gakumas.exe。")
+            messagebox.showinfo(
+                "未自动找到游戏目录",
+                "已检查运行中的游戏进程、DMM 配置与本地磁盘常见层级，但仍未找到 gakumas.exe。\n\n"
+                "请点击右侧「浏览…」手动选择包含 gakumas.exe 的文件夹。",
+            )
 
     def _validated_game_dir(self) -> Path | None:
         raw_dir = self.game_dir_var.get().strip()
