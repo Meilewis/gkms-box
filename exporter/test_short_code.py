@@ -5,6 +5,7 @@ from gkms_local_exporter import request_short_code, short_code_endpoint, make_su
 class ShortCodeTest(unittest.TestCase):
     def test_endpoint(self):
         self.assertEqual(short_code_endpoint(" https://box.example.com/api/binds/ "), "https://box.example.com/api/binds")
+        self.assertEqual(short_code_endpoint("\ufeffhttps://box.example.com\u200b"), "https://box.example.com/api/binds")
         for url in ("http://box.example.com", "https://x@y.test", "https://x.test/wrong", "https://x.test?a=b"):
             with self.assertRaises(ValueError): short_code_endpoint(url)
     @patch("gkms_local_exporter.build_opener")

@@ -187,11 +187,16 @@ def find_bundled_resource(rel_path: str) -> Path | None:
     return None
 
 
+def _clean_user_text(raw: str) -> str:
+    """清理首尾空白与记事本/PowerShell UTF-8 BOM、零宽字符。"""
+    return str(raw or "").strip().strip("\ufeff\u200b\u200c\u200d")
+
+
 def find_game_dir() -> Path | None:
     """自动探测游戏安装目录（优先读取上次保存的配置，其次 DMM 配置与常见路径）。"""
     conf_file = app_base_dir() / CONF_FILE_NAME
     if conf_file.is_file():
-        saved = conf_file.read_text("utf-8", errors="ignore").strip()
+        saved = _clean_user_text(conf_file.read_text("utf-8-sig", errors="ignore"))
         if saved and (Path(saved) / "gakumas.exe").is_file():
             return Path(saved)
 
@@ -228,17 +233,17 @@ def load_saved_api_url() -> str:
     conf = app_base_dir() / API_CONF_FILE_NAME
     if conf.is_file():
         try:
-            saved = conf.read_text("utf-8", errors="ignore").strip()
+            saved = _clean_user_text(conf.read_text("utf-8-sig", errors="ignore"))
             if saved:
                 return saved
         except OSError:
             pass
-    return os.environ.get("GKMS_BOX_API_BASE_URL", "").strip()
+    return _clean_user_text(os.environ.get("GKMS_BOX_API_BASE_URL", ""))
 
 
 def save_api_url(url: str) -> None:
     try:
-        (app_base_dir() / API_CONF_FILE_NAME).write_text(url.strip(), encoding="utf-8")
+        (app_base_dir() / API_CONF_FILE_NAME).write_text(_clean_user_text(url), encoding="utf-8")
     except OSError:
         pass
 
@@ -1116,7 +1121,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def short_code_endpoint(value: str) -> str:
-    parsed = urlsplit(value.strip())
+    parsed = urlsplit(_clean_user_text(value))
     try:
         port = parsed.port
     except ValueError as exc:
