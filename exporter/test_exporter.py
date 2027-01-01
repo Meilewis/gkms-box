@@ -256,7 +256,17 @@ console.log('CROSS_CHECK_OK');
                 self.assertEqual(calls["n"], 3)
                 self.assertFalse((tmp_dir / exp.SENTINEL_NAME).exists())
                 self.assertTrue(any("强制还原" in m for m in logs))
+
+            # 3. 即使输入框被清空，已登记投放过的目录仍会被 collect_all_pending_dirs 捕获并强制还原
+            (tmp_dir / exp.SENTINEL_NAME).write_text("planted-again", encoding="utf-8")
+            exp.register_tracked_game_dir(tmp_dir)
+            pending = exp.collect_all_pending_dirs(None)
+            self.assertIn(tmp_dir, pending)
+            with patch.object(exp, "list_gakumas_pids", return_value=[]):
+                exp._emergency_restore_on_exit()
+            self.assertFalse((tmp_dir / exp.SENTINEL_NAME).exists())
         finally:
+            exp._TRACKED_GAME_DIRS[:] = [d for d in exp._TRACKED_GAME_DIRS if d != tmp_dir]
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
 

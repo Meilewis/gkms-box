@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import atexit
 import base64
 import ctypes
 from ctypes import wintypes
@@ -334,7 +335,7 @@ def list_gakumas_pids() -> list[int]:
 
 
 def kill_game(timeout_ms: int = 10000) -> int:
-    """结束所有 gakumas.exe 并等待退出以释放 DLL 锁。"""
+    """强制结束所有 gakumas.exe（TerminateProcess + taskkill /F /T 兜底）并等待彻底退出以释放 DLL 锁。"""
     pids = list_gakumas_pids()
     if not pids:
         return 0
@@ -363,7 +364,22 @@ def kill_game(timeout_ms: int = 10000) -> int:
         remain = max(0, int((deadline - time.monotonic()) * 1000))
         kernel32.WaitForSingleObject(h, remain)
         kernel32.CloseHandle(h)
-    for _ in range(12):
+
+    # 若仍有残余进程（如权限/句柄原因），使用 taskkill /F /T 强制清场
+    if list_gakumas_pids():
+        try:
+            creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/IM", "gakumas.exe"],
+                capture_output=True,
+                timeout=6,
+                creationflags=creation_flags,
+            )
+            killed = max(killed, len(pids))
+        except Exception:
+            pass
+
+    for _ in range(16):
         if not list_gakumas_pids():
             break
         time.sleep(0.25)
@@ -612,14 +628,58 @@ def has_pending_session_files(game_dir: Path | None) -> bool:
     )
 
 
+_TRACKED_GAME_DIRS: list[Path] = []
+
+
+def register_tracked_game_dir(game_dir: Path | None) -> None:
+    """登记本进程接触/投放过的游戏目录，供关闭与 atexit 强制还原扫描。"""
+    if game_dir is None or not game_dir.is_dir():
+        return
+    try:
+        key = str(game_dir.resolve()).lower()
+    except OSError:
+        key = str(game_dir).lower()
+    for existing in _TRACKED_GAME_DIRS:
+        try:
+            ek = str(existing.resolve()).lower()
+        except OSError:
+            ek = str(existing).lower()
+        if ek == key:
+            return
+    _TRACKED_GAME_DIRS.append(game_dir)
+
+
+def collect_all_pending_dirs(*extra_dirs: Path | None) -> list[Path]:
+    """汇总所有已登记、传入以及自动探测到的含未还原临时文件的游戏目录。"""
+    candidates: list[Path | None] = [*_TRACKED_GAME_DIRS, *extra_dirs]
+    detected = find_game_dir()
+    if detected is not None:
+        candidates.append(detected)
+    result: list[Path] = []
+    seen: set[str] = set()
+    for cand in candidates:
+        if cand is None or not cand.is_dir():
+            continue
+        try:
+            key = str(cand.resolve()).lower()
+        except OSError:
+            key = str(cand).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        if has_pending_session_files(cand):
+            result.append(cand)
+    return result
+
+
 def force_close_and_restore(
     game_dir: Path | None,
     *,
-    retries: int = 12,
+    retries: int = 15,
     retry_delay: float = 0.25,
     on_log=None,
 ) -> tuple[bool, list[str]]:
-    """强制结束占用 DLL 的游戏进程并带重试还原全部原文件；仅在存在未还原临时文件时才结束游戏。"""
+    """强制结束占用 DLL 的游戏进程并带重试还原全部原文件；还原后强制二次核验目录干净。"""
     if not has_pending_session_files(game_dir) or game_dir is None:
         return True, []
 
@@ -635,7 +695,7 @@ def force_close_and_restore(
         _log("检测到游戏仍在运行，正在强制关闭 gakumas.exe 以释放 DLL 占用…")
         try:
             killed = kill_game()
-            _log(f"已结束 {killed} 个游戏进程，正在还原原游戏文件…")
+            _log(f"已强制结束 {killed} 个游戏进程，正在还原原游戏文件…")
         except Exception as exc:
             errors.append(f"强制结束游戏进程失败：{exc}")
             return False, errors
@@ -643,7 +703,6 @@ def force_close_and_restore(
     attempts = max(1, int(retries))
     last_errors: list[str] = []
     for idx in range(attempts):
-        # 若中途游戏又被重新拉起，再次确保进程已退出
         if idx > 0 and list_gakumas_pids():
             try:
                 kill_game()
@@ -653,17 +712,28 @@ def force_close_and_restore(
                 continue
         cur_errors: list[str] = []
         busy = restore_session_files(game_dir, errors=cur_errors)
-        if not busy:
-            _log("已强制还原游戏目录全部原文件并清理临时备份。")
+        if not busy and not has_pending_session_files(game_dir):
+            _log("已强制还原游戏目录全部原文件并通过洁净核验。")
             return True, []
-        last_errors = cur_errors
-        # 备份清单损坏/原备份缺失属于确定性异常，无需无意义空等重试
+        last_errors = cur_errors or ["还原后仍检测到残留临时标记或备份目录。"]
         if any(("损坏" in e or "格式异常" in e or "缺失" in e) for e in cur_errors):
             break
         if idx + 1 < attempts:
             time.sleep(retry_delay)
 
     return False, last_errors or ["部分文件仍被占用，请确认游戏与安全软件未锁定目标文件后重试。"]
+
+
+def _emergency_restore_on_exit() -> None:
+    """进程退出最后一道兜底：若仍有任何未还原目录，强制关闭游戏并还原原文件。"""
+    for gdir in collect_all_pending_dirs():
+        try:
+            force_close_and_restore(gdir, retries=10, retry_delay=0.2)
+        except Exception:
+            pass
+
+
+atexit.register(_emergency_restore_on_exit)
 
 
 # ---------------------------------------------------------------------------
@@ -1270,6 +1340,8 @@ class ExporterApp(tk.Tk):
         self.short_command_var = tk.StringVar()
 
         detected = find_game_dir()
+        if detected is not None:
+            register_tracked_game_dir(detected)
         self.game_dir_var = tk.StringVar(value=str(detected) if detected else "")
         self.status_var = tk.StringVar(value="就绪")
         self.sup_info_var = tk.StringVar(value="支援卡代码（尚未抓取）")
@@ -1485,6 +1557,7 @@ class ExporterApp(tk.Tk):
             messagebox.showerror("手动就绪失败", f"{exc}\n\n若游戏正在运行，请先退出游戏后再试。")
             return
         self.planted_game_dir = gdir
+        register_tracked_game_dir(gdir)
         self.status_var.set("代理组件已就位，请从 DMM 启动游戏进入主页")
         self.log("手动就绪完成：" + "，".join(notes))
 
@@ -1511,6 +1584,7 @@ class ExporterApp(tk.Tk):
                 self.log(f"已结束 {killed} 个运行中的游戏进程。")
             notes = plant_session_files(game_dir)
             self.planted_game_dir = game_dir
+            register_tracked_game_dir(game_dir)
             self.log("临时组件就位：" + ("，".join(notes) if notes else "已使用当前会话文件"))
             launch_game(game_dir)
             self.after(0, lambda: self.status_var.set("游戏已启动，等待登录进主页自动抓取…"))
@@ -1674,30 +1748,37 @@ class ExporterApp(tk.Tk):
             self.log(f"已保存 JSON 到：{dst}")
 
     def _collect_restore_dirs(self) -> list[Path]:
-        dirs: list[Path] = []
-        seen: set[str] = set()
-        for cand in (self.planted_game_dir, Path(self.game_dir_var.get().strip()) if self.game_dir_var.get().strip() else None):
-            if cand is None or not cand.is_dir():
-                continue
-            key = str(cand.resolve()).lower()
-            if key not in seen:
-                seen.add(key)
-                dirs.append(cand)
-        return dirs
+        raw_entry = self.game_dir_var.get().strip()
+        entry_dir = Path(raw_entry) if raw_entry else None
+        return collect_all_pending_dirs(self.planted_game_dir, entry_dir)
 
     def _restore_only(self) -> None:
-        targets = [d for d in self._collect_restore_dirs() if has_pending_session_files(d)]
+        if self._closing:
+            return
+        targets = self._collect_restore_dirs()
         if not targets:
             self.status_var.set("当前无需还原（游戏目录已是原状）")
             self.log("当前没有未还原的临时会话文件。")
             return
-        self.status_var.set("正在关闭游戏并强制还原原文件…")
-        self.update_idletasks()
-        all_errors: list[str] = []
-        for gdir in targets:
-            ok, errs = force_close_and_restore(gdir, on_log=self.log)
-            if not ok:
-                all_errors.extend(errs)
+        self.btn_start.configure(state="disabled")
+        self.btn_manual.configure(state="disabled")
+        self.status_var.set("正在强制关闭游戏并还原原文件…")
+
+        def worker() -> None:
+            all_errors: list[str] = []
+            for gdir in targets:
+                ok, errs = force_close_and_restore(gdir, on_log=self.log)
+                if not ok:
+                    all_errors.extend(errs)
+            self.after(0, self._finish_manual_restore, all_errors)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _finish_manual_restore(self, all_errors: list[str]) -> None:
+        if not self.winfo_exists():
+            return
+        self.btn_start.configure(state="normal" if self.pipe_ready else "disabled")
+        self.btn_manual.configure(state="normal" if self.pipe_ready else "disabled")
         if all_errors:
             self.status_var.set("部分文件还原失败（请看弹窗提示）")
             messagebox.showwarning("还原未完全完成", "\n".join(all_errors))
@@ -1708,39 +1789,55 @@ class ExporterApp(tk.Tk):
     def _on_close(self) -> None:
         if self._closing:
             return
-        self._closing = True
-        try:
-            targets = [d for d in self._collect_restore_dirs() if has_pending_session_files(d)]
-            while targets:
-                self.status_var.set("正在关闭游戏并强制还原原游戏文件，请稍候…")
-                self.update_idletasks()
-                all_errors: list[str] = []
-                remaining_targets: list[Path] = []
-                for gdir in targets:
-                    ok, errs = force_close_and_restore(gdir, on_log=self.log)
-                    if not ok:
-                        remaining_targets.append(gdir)
-                        all_errors.extend(errs)
-                if not remaining_targets:
-                    self.planted_game_dir = None
-                    break
-                detail = "\n".join(all_errors) if all_errors else "仍有临时文件被占用无法还原。"
-                retry = messagebox.askretrycancel(
-                    "必须先还原游戏原文件",
-                    f"关闭前强制还原游戏目录原文件未完成：\n{detail}\n\n"
-                    "为避免游戏目录残留临时 DLL，请先手动关闭可能占用文件的程序后点「重试」；\n"
-                    "点「取消」将返回导出器界面（不会退出）。",
-                )
-                if not retry:
-                    self.status_var.set("还原未完成，已取消退出")
-                    self._closing = False
-                    return
-                targets = remaining_targets
+        targets = self._collect_restore_dirs()
+        if not targets:
             self.stop_event.set()
             self.destroy()
-        except Exception as exc:
-            self._closing = False
-            messagebox.showerror("关闭前还原异常", f"强制还原过程中发生错误：{exc}\n已取消退出，请先处理后再关闭。")
+            return
+        self._closing = True
+        self.btn_start.configure(state="disabled")
+        self.btn_manual.configure(state="disabled")
+        self._run_mandatory_close_restore(targets)
+
+    def _run_mandatory_close_restore(self, targets: list[Path]) -> None:
+        self.status_var.set("正在强制关闭游戏并还原原游戏文件，还原完成前不会退出…")
+        self.log("退出前强制校验：开始关闭游戏并还原全部原游戏文件…")
+
+        def worker() -> None:
+            remaining: list[Path] = []
+            all_errors: list[str] = []
+            for gdir in targets:
+                ok, errs = force_close_and_restore(gdir, on_log=self.log)
+                if not ok:
+                    remaining.append(gdir)
+                    all_errors.extend(errs)
+            self.after(0, self._finish_mandatory_close_restore, remaining, all_errors)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _finish_mandatory_close_restore(self, remaining: list[Path], all_errors: list[str]) -> None:
+        if not self.winfo_exists():
+            return
+        if not remaining:
+            self.planted_game_dir = None
+            self.stop_event.set()
+            self.destroy()
+            return
+
+        detail = "\n".join(all_errors) if all_errors else "仍有临时文件被占用无法还原。"
+        retry = messagebox.askretrycancel(
+            "必须还原游戏原文件后才能退出",
+            f"关闭前强制还原游戏目录原文件尚未完成：\n{detail}\n\n"
+            "为确保游戏目录绝不残留临时 DLL，软件不会跳过还原直接退出。\n"
+            "请先关闭可能占用文件的程序后点「重试」；点「取消」返回软件界面。",
+        )
+        if retry:
+            self._run_mandatory_close_restore(remaining)
+            return
+        self._closing = False
+        self.btn_start.configure(state="normal" if self.pipe_ready else "disabled")
+        self.btn_manual.configure(state="normal" if self.pipe_ready else "disabled")
+        self.status_var.set("还原未完成，已阻止退出（请重试还原）")
 
 
 def run_selftest() -> int:
@@ -1787,6 +1884,8 @@ def main(argv: list[str] | None = None) -> int:
     dlg = DisclaimerDialog(app, scale=scale)
     app.wait_window(dlg)
     if not dlg.accepted:
+        for gdir in app._collect_restore_dirs():
+            force_close_and_restore(gdir)
         app.stop_event.set()
         app.destroy()
         return 0
