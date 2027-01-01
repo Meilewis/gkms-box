@@ -1,0 +1,43 @@
+name: Sync arena upstream
+
+on:
+  schedule:
+    # 00:00 Hong Kong time (UTC+8), every day.
+    - cron: '0 16 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/arena-upstream.yml'
+      - 'scripts/check_arena_upstream.mjs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arena-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/check_arena_upstream.mjs
+            /web/public/arena/meta.json
+      - name: Fetch and compare upstream
+        id: upstream
+        run: node scripts/check_arena_upstream.mjs "${{ runner.temp }}/arena-upstream"
+      - name: Keep update candidate
+        if: steps.upstream.outputs.changed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: arena-upstream-${{ steps.upstream.outputs.commit }}
+          path: ${{ runner.temp }}/arena-upstream/
+          if-no-files-found: error
+          retention-days: 14

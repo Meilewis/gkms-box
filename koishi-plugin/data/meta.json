@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "generatedAt": "2026-12-26T10:15:15Z",
+  "source": {
+    "repo": "vertesan/gakumasu-diff",
+    "branch": "main"
+  },
+  "counts": {
+    "characters": 14,
+    "support": 208,
+    "supportSsr": 122,
+    "supportSr": 86,
+    "cidol": 322
+  }
+}

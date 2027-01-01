@@ -1,0 +1,29 @@
+{
+  "version": "20261229-v26",
+  "files": {
+    "web/public/arena/arena-i18n.js": "9347a6e43f24d6cbcedcd9f2248b7daad97084ff4460ca57e76bb61e7dcd1d5a",
+    "web/public/arena/arena-modals.js": "00647e1d93067d74dfaaab185246a7a7e51d710e4d4f862b36e6e9e3b0ed0ec9",
+    "web/public/arena/arena-results.js": "861fed7a99227dbeb176bb698fc2175b3ae6dc636a642542cd3093f9dff38cc7",
+    "web/public/arena/arena.css": "8cf3d73497d0e6849bd7f1c0bd9aa7be7b6fe2a636d953b80beb27dc34f8d465",
+    "web/public/arena/arena.js": "2ae82c21ce88dc26d7ac3602e53cfd7658a785bed3805ad05a4f35beb21ff7b1",
+    "web/public/arena/core.bundle.js": "031afe975ed85a35df3c8a2c008803cb57bede5cb661ceb2f13344405c5c47e3",
+    "web/public/arena/engine.bundle.js": "4440f8751ae7b121852bf17a179d574760df786fd3c6e1be595390dcabb8c846",
+    "web/public/arena/stage-environments.js": "651cac55f5ae03dd274539bbefb8937bd120f3db62832a9207a2aebb9f7f42b6",
+    "web/public/canvas-export.js": "fbbc5e92cd706731adc8bfd96e1ea662e27e28ad3bc3d49c744ae6062d060a88",
+    "web/public/codec.js": "3ffbb1cfa04560ae06f1f938be41dde86841a31f7c68c2e9a7ed1e515a487984",
+    "web/public/hif-params-codec.js": "0cbe46273e872f1d3e4875302c486d33d738a9c4891a2da9df949343c094c667",
+    "web/public/js/card-grid.js": "4d349281f71563306572c36560d92084ce3ec8fcff5b5ec5dcdad7bdd0dd4bbb",
+    "web/public/js/core.js": "df0e690b5822669e5e1762707f6e2daf69a5cfc9537bd26006ea5013c2088307",
+    "web/public/js/events.js": "1938cbb302768e8be2ebe5469fbe451f7660d81e93a77701260d97c08a3676a9",
+    "web/public/js/export-image.js": "86cd0de4fac3eab2c1a167430fff26300a611e0683939d8e5ac44a91f1bd3f1f",
+    "web/public/js/main.js": "987cbd0e8500be61abced7a055ab9a9055f60a6d916672375b2a8d69bcfce902",
+    "web/public/js/modals.js": "d3b9939868e7ae09fa5babc88d08e88d583e1e602c78d25956cb5cffcb4958f2",
+    "web/public/js/panels.js": "3eef03b01124f4a285b1ac2a47f65d29473f531e8f65287b5d7b261bfcc43a92",
+    "web/public/js/screenshot.js": "688dd9d745dd6051400b7b89479a306a543d32b62de1c51d50fb922a8c9ea919",
+    "web/public/js/share-import.js": "e1050c3329348395133094d07c00ae53a3a7e4d8aebeabcb1075e01f7d885334",
+    "web/public/js/storage.js": "626e97c88c95d5d3755ffbf8298253cdc09aafbbb29d1a18fb23fe0c3f0033e9",
+    "web/public/screenshot-importer.js": "20105c50b02c01ee3dc514e4cfa6e44da7f06775cadb9b50d7dfdb183429f4f1",
+    "web/public/styles.css": "71af106d113680ad44d24f387045bfbc0b1ffa796773fd9f6a561c95725573b0",
+    "web/public/tokens.css": "67133161d9b975f44adfaadf72d324f65bef96a0acd2a0be46b62933af889a32"
+  }
+}

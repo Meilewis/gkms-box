@@ -1,0 +1,24 @@
+{
+  "name": "koishi-plugin-gkms-box",
+  "version": "1.0.0",
+  "description": "《学园偶像大师》BOX 绑定、统计查询与离线 Puppeteer 拼图生成 Koishi 插件",
+  "main": "index.js",
+  "license": "MIT",
+  "peerDependencies": {
+    "koishi": "^4.15.0"
+  },
+  "koishi": {
+    "description": {
+      "zh": "《学园偶像大师》BOX 绑定、统计查询、HIF 推荐配卡与黑话表 Koishi 插件"
+    },
+    "service": {
+      "required": [
+        "database",
+        "puppeteer"
+      ],
+      "optional": [
+        "adminAuth"
+      ]
+    }
+  }
+}
