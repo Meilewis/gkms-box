@@ -13,6 +13,7 @@ exporter/game_env/
 exporter/*.spec
 exporter/gkms-game-dir.txt
 exporter/gkms-api-url.txt
+exporter/default-api-url.txt
 # 凭据、密钥、本地配置与原始表格防误提交
 .env
 .env.*

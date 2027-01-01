@@ -59,6 +59,7 @@ SENTINEL_NAME = "gkms_box_planted.txt"
 WINMM_SENTINEL_NAME = "gkms_box_winmm_planted.txt"
 CONF_FILE_NAME = "gkms-game-dir.txt"
 API_CONF_FILE_NAME = "gkms-api-url.txt"
+DEFAULT_API_CONF_FILE_NAME = "default-api-url.txt"
 MAX_PIPE_BYTES = 4 * 1024 * 1024
 
 SUPPORT_ID_RE = re.compile(r"^s_card-([123])-(\d{4})$")
@@ -491,7 +492,7 @@ def save_game_dir(game_dir: Path) -> None:
 
 
 def load_saved_api_url() -> str:
-    """优先读取程序同目录 gkms-api-url.txt，其次回退环境变量 GKMS_BOX_API_BASE_URL。"""
+    """按优先级读取短码服务地址：同目录 gkms-api-url.txt → 环境变量 → 随包内置 default-api-url.txt。"""
     conf = app_base_dir() / API_CONF_FILE_NAME
     if conf.is_file():
         try:
@@ -500,7 +501,16 @@ def load_saved_api_url() -> str:
                 return saved
         except OSError:
             pass
-    return _clean_user_text(os.environ.get("GKMS_BOX_API_BASE_URL", ""))
+    env_url = _clean_user_text(os.environ.get("GKMS_BOX_API_BASE_URL", ""))
+    if env_url:
+        return env_url
+    bundled = find_bundled_resource(DEFAULT_API_CONF_FILE_NAME)
+    if bundled is not None and bundled.is_file():
+        try:
+            return _clean_user_text(bundled.read_text("utf-8-sig", errors="ignore"))
+        except OSError:
+            pass
+    return ""
 
 
 def save_api_url(url: str) -> None:
