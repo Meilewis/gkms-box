@@ -86,6 +86,24 @@ console.log('CROSS_CHECK_OK');
         ):
             self.assertIn(req, exp.SESSION_REL_PATHS)
 
+    def test_bundled_localify_config_disables_remote_updates(self) -> None:
+        """若本地打包环境存在 game_env/gakumas-local/config.json，必须关闭全部自动联网更新与删除开关。"""
+        cfg_path = Path(__file__).resolve().parent / "game_env" / "gakumas-local" / "config.json"
+        if not cfg_path.is_file():
+            self.skipTest("game_env/gakumas-local/config.json 不存在")
+        cfg = json.loads(cfg_path.read_text("utf-8"))
+        for key in (
+            "useRemoteAssets",
+            "useAPIAssets",
+            "useAPITextureAssets",
+            "autoCheckComicAssets",
+            "delTextRemoteAfterUpdate",
+            "delTextureRemoteAfterUpdate",
+            "delComicRemoteAfterUpdate",
+        ):
+            self.assertIs(cfg.get(key), False, f"{key} 必须为 False，避免导出期间联网拉包或清理原资源")
+        self.assertEqual(cfg.get("transRemoteZipUrl", ""), "")
+
     def test_plant_and_restore_full_session_and_reuse_backup(self) -> None:
         game_env = Path(__file__).resolve().parent / "game_env"
         if not (game_env / "winmm.dll").is_file():
